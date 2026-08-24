@@ -103,6 +103,75 @@ const RULES: readonly Rule[] = [
     },
 ];
 
+/**
+ * Conclusions stated inside assistant prose.
+ *
+ * The recall hole this closes: excluding long assistant turns fixed a noise
+ * problem but threw out the conclusions along with the prose — "never Teams",
+ * one of the most consequential decisions in the project, was invisible. The
+ * error was using the *whole turn* as the candidate. A 4,000-word turn can
+ * contain one sentence that is a decision, so the unit of extraction for
+ * assistant text is the **sentence**, not the turn.
+ *
+ * Patterns are stricter than the human ones on purpose. A human's instruction is
+ * a decision by virtue of having been given; an assistant's sentence is only a
+ * decision when it explicitly concludes. Anything softer is proposal or analysis.
+ */
+const CONCLUSION_PATTERNS: readonly { readonly re: RegExp; readonly weight: number }[] = [
+    { re: /\bmy call\b\s*[:—–-]/i, weight: 6 },
+    { re: /\bmy (recommendation|pick|vote|answer)\b\s*[:—–-]/i, weight: 6 },
+    { re: /^\s*(decided|decision)\b\s*[:—–-]/i, weight: 6 },
+    { re: /^never\s+\S/i, weight: 6 }, // "Never Teams", "Never inject into a model's context"
+    { re: /\b(kill criterion|non-negotiable|hard limit)\b/i, weight: 5 },
+    { re: /\bverdict\b\s*[:—–-]/i, weight: 5 },
+    { re: /\bi'?d (take|go with|pick|back|recommend|choose)\b/i, weight: 5 },
+    { re: /\b(we|i) (are|am)? ?(going with|not doing|will use|won'?t)\b/i, weight: 4 },
+    { re: /\bthe (answer|choice) is\b/i, weight: 4 },
+    { re: /\bruled out\b|\bdiscarded\b|\bcut from\b/i, weight: 4 },
+];
+
+/** At most this many conclusions per assistant turn, so one essay cannot flood the log. */
+const MAX_CONCLUSIONS_PER_TURN = 2;
+
+/**
+ * Splits prose into candidate sentences. Markdown line structure is meaningful —
+ * a bolded lead-in or a list item is usually the claim — so lines are split
+ * before sentences.
+ */
+function segments(text: string): string[] {
+    const out: string[] = [];
+    for (const line of text.split("\n")) {
+        // Strip markdown scaffolding *including list numbering*. Missing the
+        // numbering is what hid "4. **Never Teams.**": the sentence no longer
+        // began with the word the pattern anchored on.
+        const stripped = line
+            .replace(/^[\s>*\-–—#]+/, "")
+            .replace(/^\d+[.)]\s+/, "")
+            .replace(/^\*\*/, "")
+            .trim();
+        if (!stripped) continue;
+        for (const sentence of stripped.split(/(?<=[.!?])\s+(?=[A-Z"'`*])/)) {
+            const s = sentence.trim();
+            if (s.length >= 12 && s.length <= 400) out.push(s);
+        }
+    }
+    return out;
+}
+
+/** Decision-bearing sentences inside an assistant turn, strongest first. */
+function assistantConclusions(text: string): { text: string; weight: number }[] {
+    const found: { text: string; weight: number }[] = [];
+    for (const segment of segments(text)) {
+        let best = 0;
+        for (const { re, weight } of CONCLUSION_PATTERNS) {
+            if (re.test(segment) && weight > best) best = weight;
+        }
+        if (best > 0) found.push({ text: segment.replace(/\*\*/g, ""), weight: best });
+    }
+    found.sort((a, b) => b.weight - a.weight);
+    return found.slice(0, MAX_CONCLUSIONS_PER_TURN);
+}
+
 /** Harness noise that survives the `meta` filter but is not a human decision. */
 const NOISE = /^\s*(continue|next|go on|more|thanks?|thank you|nice|cool|great|hmm+|\.|\?|!)\s*$/i;
 
@@ -179,8 +248,30 @@ export function findDecisions(session: Session): DecisionCandidate[] {
         const text = turn.text.trim();
         if (!text || NOISE.test(text)) continue;
 
-        // Match against the opening of the turn: a decision is stated up front,
-        // and testing the whole body of a long assistant turn matches everything.
+        const isShort = text.length <= SHORT_TURN_CHARS;
+
+        // Long assistant turns are handled FIRST and by sentence, before any
+        // whole-turn rule runs. Ordering matters: a conclusion can sit thousands
+        // of characters into a turn, so gating on the opening 600 would drop it —
+        // which is exactly how "never Teams" stayed invisible.
+        if (turn.role === "assistant" && text.length > SHORT_TURN_CHARS * 2) {
+            for (const conclusion of assistantConclusions(text)) {
+                out.push({
+                    kind: "recorded",
+                    text: collapse(conclusion.text, 400),
+                    context: null, // the sentence IS the claim; surrounding prose would mislead
+                    score: conclusion.weight,
+                    timestamp: turn.timestamp,
+                    sessionId: session.id,
+                    sessionTitle: session.title ?? session.agentName,
+                    projectSlug: session.projectSlug,
+                    turnIndex: i,
+                });
+            }
+            continue;
+        }
+
+        // Short turns: match the opening, since a brief decision states itself up front.
         const head = text.slice(0, 600);
 
         let best: { kind: DecisionKind; weight: number } | null = null;
@@ -190,14 +281,6 @@ export function findDecisions(session: Session): DecisionCandidate[] {
             if (!best || rule.weight > best.weight) best = { kind: rule.kind, weight: rule.weight };
         }
         if (!best) continue;
-
-        const isShort = text.length <= SHORT_TURN_CHARS;
-
-        // A long assistant turn that merely contains decision vocabulary is prose
-        // *about* deciding, not a decision. Scoring it low was not enough — it
-        // still dominated the log visually and buried the actual instructions.
-        // Only short assistant conclusions ("My call: #1.") qualify.
-        if (turn.role === "assistant" && text.length > SHORT_TURN_CHARS * 2) continue;
 
         let score = best.weight;
 

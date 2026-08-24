@@ -90,7 +90,9 @@ settled decisions --kind rejection --context
 
 Six kinds, ranked by value: `rejection` and `constraint` first, because they are the only record of why an obvious-looking option was *not* taken — the thing nobody ever writes down. Then `directive`, `approval`, `preference`, `recorded`.
 
-**Measured quality.** Twelve decisions known to have been taken in one real session, each with the query someone would plausibly type: **10/12 found at rank 1.** The two misses are structural rather than tunable — one was a question rather than a decision ("can put more creativity into it?"), and one was a conclusion stated in assistant prose rather than a human instruction. Recall is deliberately wide, since a false positive costs one skimmed line while a miss is a wrong answer to "was this decided?".
+**Two units of extraction, because the two roles differ.** A human's instruction is a decision by virtue of having been given, so the unit is the **turn**. An assistant's conclusion is buried in prose, so the unit is the **sentence** — a 4,000-word turn may contain one sentence that decides something, capped at two per turn so no single essay floods the log. Excluding long assistant turns wholesale was a real bug: it hid *"Never Teams"*, one of the most consequential constraints in the project.
+
+**Measured quality.** Twelve decisions known to have been taken in one real session, each with the query someone would plausibly type: **11/12 found at rank 1.** The single miss is structural rather than tunable — "can put more creativity into it?" is a question, not a decision. Recall is deliberately wide, since a false positive costs one skimmed line while a miss is a wrong answer to "was this decided?".
 
 Three fixes came directly from reading real output rather than from theory, and each is a bug worth knowing about:
 
