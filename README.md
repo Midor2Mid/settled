@@ -29,6 +29,32 @@ See `PRODUCT.md` for the problem and target user, and **`CONSTRAINTS.md` before 
 
 ## Getting started
 
-**TypeScript**, distributed via `npm` / `npx` — decided 2026-08-24, reasoning in the `ROADMAP.md` decisions log.
+**TypeScript** on Node ≥20, distributed via `npm` / `npx` — decided 2026-08-24, reasoning in the `ROADMAP.md` decisions log.
 
-_(Nothing runnable yet. Next: `npm init`, a `bin` entry, and the first transcript reader — see `ROADMAP.md` week 1–2.)_
+```bash
+npm install
+npm run build              # or: npm run dev -- archive   (tsx, no build step)
+
+node dist/cli.js archive --dry-run    # show what would be copied, write nothing
+node dist/cli.js archive              # do it
+node dist/cli.js archive --verbose    # list every file
+```
+
+### `settled archive`
+
+Copies Claude Code's on-disk material somewhere durable, because **Claude Code prunes old transcripts on a retention timer** — measured at ~14 days on this machine. Whatever isn't copied out is eventually gone, which is why this exists before any extraction feature.
+
+- **Reads only.** It never writes to `~/.claude`, and never deletes anything in the archive.
+- **Incremental.** Re-running copies only what is new or has grown. A first run moves ~445 MB; subsequent runs move only live sessions.
+- **Atomic per file.** Copies to a temp name then renames, so a crash mid-copy leaves the previous good copy intact.
+- **Reports the retention window** every run — the oldest surviving transcript is the canary. If that number shrinks, the archive is the only place the history still exists.
+
+Default destination is `%LOCALAPPDATA%\settled\archive`. Override with `--dest <dir>` or `SETTLED_ARCHIVE_DIR`. Source defaults to `~/.claude`, override with `--source` or `SETTLED_CLAUDE_DIR`.
+
+What it archives: session transcripts, subagent (sidechain) transcripts and their metadata, offloaded `tool-results/`, per-project `memory/*.md`, `sessions-index.json`, plus `history.jsonl`, `CLAUDE.md`, `settings.json`, `plans/`, `agents/`, `commands/`. It skips `file-history/` (~21 MB of edit snapshots, no decision content) unless you pass `--include-file-history`.
+
+**Scheduling** — it is worth nothing if it only runs when remembered:
+
+```powershell
+schtasks /Create /TN "settled-archive" /SC HOURLY /TR "node \"D:\Personal\Personal Projects\Products\settled\dist\cli.js\" archive" /F
+```
