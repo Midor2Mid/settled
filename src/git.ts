@@ -41,7 +41,7 @@ export interface GitOptions {
 const DEFAULT_MAX_COMMITS = 300;
 
 /** Subjects that record no decision — merges, bumps, and generated noise. */
-const SUBJECT_NOISE =
+export const SUBJECT_NOISE =
     /^(merge (branch|pull|remote)|revert "|wip\b|initial commit$|bump |chore\(deps\): |update (readme|changelog)$|\d+\.\d+\.\d+$)/i;
 
 export function resolveRepoRoot(override?: string): string {
@@ -163,7 +163,7 @@ const MAX_PER_COMMIT = 3;
  * patterns and read as gibberish. Bullet and numbered lines are left alone,
  * because there the line break *is* the boundary.
  */
-function unwrapBody(body: string): string {
+export function unwrapBody(body: string): string {
     return body
         .split(/\n\s*\n/)
         .map((para) => {
@@ -194,7 +194,7 @@ function commitConclusions(body: string): { text: string; weight: number; kind: 
 }
 
 /** Strip a conventional-commit prefix for readability; the literal text is kept. */
-function withoutTypePrefix(subject: string): string {
+export function withoutTypePrefix(subject: string): string {
     return subject.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, "");
 }
 

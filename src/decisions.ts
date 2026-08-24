@@ -336,11 +336,14 @@ export function findDecisions(session: Session): DecisionCandidate[] {
 
         const isShort = text.length <= SHORT_TURN_CHARS;
 
-        // Long assistant turns are handled FIRST and by sentence, before any
-        // whole-turn rule runs. Ordering matters: a conclusion can sit thousands
+        // Assistant turns above the short threshold are handled FIRST and by
+        // sentence, before any whole-turn rule runs. The threshold was twice this
+        // until a test showed a 370-character turn containing "Never Teams" fell
+        // into the short path, where the conclusion patterns do not apply — a
+        // silent gap between the two mechanisms. Ordering matters: a conclusion can sit thousands
         // of characters into a turn, so gating on the opening 600 would drop it —
         // which is exactly how "never Teams" stayed invisible.
-        if (turn.role === "assistant" && text.length > SHORT_TURN_CHARS * 2) {
+        if (turn.role === "assistant" && text.length > SHORT_TURN_CHARS) {
             for (const conclusion of proseConclusions(text)) {
                 out.push({
                     source: "transcript",
