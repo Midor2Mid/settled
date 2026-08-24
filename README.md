@@ -53,8 +53,23 @@ Default destination is `%LOCALAPPDATA%\settled\archive`. Override with `--dest <
 
 What it archives: session transcripts, subagent (sidechain) transcripts and their metadata, offloaded `tool-results/`, per-project `memory/*.md`, `sessions-index.json`, plus `history.jsonl`, `CLAUDE.md`, `settings.json`, `plans/`, `agents/`, `commands/`. It skips `file-history/` (~21 MB of edit snapshots, no decision content) unless you pass `--include-file-history`.
 
-**Scheduling** — it is worth nothing if it only runs when remembered:
+### Scheduling
 
-```powershell
-schtasks /Create /TN "settled-archive" /SC HOURLY /TR "node \"D:\Personal\Personal Projects\Products\settled\dist\cli.js\" archive" /F
+It is worth nothing if it only runs when remembered. Registered hourly as `settled-archive`:
+
 ```
+scripts\install-task.cmd          REM register or update the hourly task
+schtasks /Run    /TN "settled-archive"     REM run now
+schtasks /Query  /TN "settled-archive" /V /FO LIST
+schtasks /Delete /TN "settled-archive" /F  REM uninstall
+type %LOCALAPPDATA%\settled\archive-last-run.log
+```
+
+Re-running the installer is safe — it recreates the task and re-applies settings, so the end state is always correct.
+
+**Why the install script is more than one `schtasks` line:**
+
+- **`archive-hidden.vbs`** — a task running as the logged-on user pops a console window every time it fires. Hourly, forever, that is intolerable. Hiding it otherwise means "run whether logged on or not", which requires storing account credentials in Task Scheduler. The `.vbs` shim needs no password and shows nothing.
+- **`patch-task-power.mjs`** — `schtasks /Create` applies Windows' default power policy: *don't start on battery, stop if the machine unplugs*. For a job racing a retention timer that silently loses exactly the sessions you did unplugged. There are no `schtasks` flags for these, so the installer exports the task XML, patches three settings, and reimports: run on battery, survive unplugging, and catch up a missed run rather than waiting a full hour.
+
+**Logging.** `archive-last-run.log` holds only the most recent run and is overwritten each time, so it cannot grow without bound. The durable history is one JSON file per run under `<archive>\_runs\`, which is also the only way to notice the retention window shrinking over time.
