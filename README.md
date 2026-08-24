@@ -11,7 +11,7 @@ See `PRODUCT.md` for the problem and target user, and **`CONSTRAINTS.md` before 
 | | |
 |---|---|
 | **Kill criterion** | One real decision log published publicly **by week 6**. If that does not happen, this is the eleventh folder and it stops. |
-| **Sources, in order of permission already held** | local agent transcripts → Jira comments → git history. **Never Teams.** |
+| **Sources, in order of permission already held** | Claude Code transcripts → Jira comments → git history. **Never Teams.** |
 | **Commercial expectation** | None. Two independent reviews concluded this is an excellent personal tool and not a business. Building it is justified; selling it is the documented failure mode. |
 
 ## Documents
