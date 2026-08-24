@@ -21,6 +21,8 @@ import type { Session, Turn } from "./reader.js";
 export type DecisionKind = "directive" | "constraint" | "approval" | "preference" | "recorded" | "rejection" | "defect";
 
 export interface DecisionCandidate {
+    /** Where this came from. Citations differ per source, so readers must know. */
+    readonly source: "transcript" | "git";
     readonly kind: DecisionKind;
     /** The literal text that constitutes the decision. Never paraphrased. */
     readonly text: string;
@@ -217,7 +219,7 @@ const MAX_CONCLUSIONS_PER_TURN = 2;
  * a bolded lead-in or a list item is usually the claim — so lines are split
  * before sentences.
  */
-function segments(text: string): string[] {
+export function proseSegments(text: string): string[] {
     const out: string[] = [];
     for (const line of text.split("\n")) {
         // Strip markdown scaffolding *including list numbering*. Missing the
@@ -237,10 +239,15 @@ function segments(text: string): string[] {
     return out;
 }
 
-/** Decision-bearing sentences inside an assistant turn, strongest first. */
-function assistantConclusions(text: string): { text: string; weight: number }[] {
+/**
+ * Decision-bearing sentences inside a block of prose, strongest first.
+ *
+ * Used for long assistant turns and for git commit bodies, which are the same
+ * shape: mostly narrative, occasionally one sentence that decides something.
+ */
+export function proseConclusions(text: string): { text: string; weight: number }[] {
     const found: { text: string; weight: number }[] = [];
-    for (const segment of segments(text)) {
+    for (const segment of proseSegments(text)) {
         let best = 0;
         for (const { re, weight } of CONCLUSION_PATTERNS) {
             if (re.test(segment) && weight > best) best = weight;
@@ -334,8 +341,9 @@ export function findDecisions(session: Session): DecisionCandidate[] {
         // of characters into a turn, so gating on the opening 600 would drop it —
         // which is exactly how "never Teams" stayed invisible.
         if (turn.role === "assistant" && text.length > SHORT_TURN_CHARS * 2) {
-            for (const conclusion of assistantConclusions(text)) {
+            for (const conclusion of proseConclusions(text)) {
                 out.push({
+                    source: "transcript",
                     kind: "recorded",
                     text: collapse(conclusion.text, 400),
                     context: null, // the sentence IS the claim; surrounding prose would mislead
@@ -375,6 +383,7 @@ export function findDecisions(session: Session): DecisionCandidate[] {
         const keepContext = proposal !== null && contextIsPlausible(text, proposal.text, best.kind);
 
         out.push({
+            source: "transcript",
             kind: best.kind,
             text: collapse(text, 400),
             context: keepContext ? collapse(proposal!.text, 260) : null,

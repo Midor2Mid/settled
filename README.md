@@ -113,6 +113,32 @@ Three fixes came directly from reading real output rather than from theory, and 
 - **A match in the decision's own words outranks a match in its surroundings.** Without that, asking about "typescript" ranked two commit confirmations above the turn that literally said "use TypeScript".
 - **Misleading context is worse than no context.** The naive "pair it with whatever the assistant last said" is wrong whenever you change the subject — it paired "use TypeScript" with an unrelated commit summary that happened to quote an old commit message. Context is now dropped unless the reply genuinely shares vocabulary with the proposal.
 
+### git history as a second source
+
+Added 2026-08-25, promoted ahead of Jira (which is blocked — see `CONSTRAINTS.md` #3). Repos are discovered one level under the workspace root; override with `--repos <dir>` or `SETTLED_REPO_ROOT`. `--no-git` reads transcripts only, `--git-only` skips them.
+
+Why it belongs next to transcripts: a commit message is the one decision record developers already write, and unlike a transcript it is **not deleted on a retention timer**. Transcripts hold the deliberation; git holds what survived it.
+
+**Commit bodies do not speak the language of chat**, which was measured before writing a single pattern. Across 4,488 body lines in five repos:
+
+| phrase | hits |
+|---|---|
+| `rather than` | 230 |
+| `because` | 173 (deliberately excluded — it explains, it does not decide) |
+| `must not` / `never` | 113 |
+| `instead of` | 40 |
+| `deliberately` | 38 |
+| `my call` / `verdict` | **8** — the chat vocabulary |
+
+Reusing the chat conclusion patterns found 40 conclusions in 1,147 commits. That looked like commit bodies being thin; it was the wrong vocabulary. With commit-specific patterns it finds 856, and the most valuable ones are the choices that *name what they beat* — "covered by a new test **rather than** by editing the guard".
+
+Two things had to be right before any of that worked, and both were invisible:
+
+- **The record separator was NUL bytes that looked like spaces**, so `execFile` rejected every call and all 11 repos returned zero decisions, identically. The separators are now printable sentinels you can see.
+- **`` word boundaries were backspace characters (``)**, so the patterns matched nothing. Both came from generating code through string escaping; both were found by inspecting raw bytes rather than reading the source.
+
+And commit bodies are hard-wrapped at ~72 characters while chat prose is not, so line-based segmenting sliced sentences mid-clause into fragments like *"a Go repository returns structure instead of"*. Bodies are unwrapped into paragraphs first; bullet lines are left alone, because there the break *is* the boundary.
+
 ### Scheduling
 
 It is worth nothing if it only runs when remembered. Registered hourly as `settled-archive`:

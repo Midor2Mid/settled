@@ -4,6 +4,7 @@ import { runArchive, resolveArchiveDir } from "./archive.js";
 import { resolveSourceRoots } from "./sources.js";
 import { listTranscriptFiles, readSession, type Session, type TurnRole } from "./reader.js";
 import { findDecisions, queryTerms, scoreAgainstQuery, type DecisionCandidate } from "./decisions.js";
+import { findGitDecisions } from "./git.js";
 
 const USAGE = `settled — answers "was this decided, and where?"
 
@@ -39,7 +40,9 @@ show options:
   --full            Do not truncate long turns.
 
 ask / decisions options:
-  --project <text>  Only sessions whose project slug contains <text>.
+  --project <text>  Only sessions or repos whose name contains <text>.
+  --no-git          Transcripts only. By default git history is read too.
+  --git-only        Skip transcripts.
   --limit <n>       How many to show (ask: 8, decisions: 40). 0 for all.
   --kind <k>        Only directive | constraint | approval | preference | recorded.
   --context         Show what each decision was a reply to.
@@ -322,16 +325,32 @@ const KIND_LABEL: Record<string, string> = {
     recorded: "said",
 };
 
-async function collectDecisions(archiveDir: string, project?: string): Promise<DecisionCandidate[]> {
-    // Sidechains excluded: subagent turns are instructions I wrote to an agent,
-    // not decisions taken with a human.
-    const sessions = await loadSessions(archiveDir, false);
+async function collectDecisions(
+    archiveDir: string,
+    project?: string,
+    sources: { transcripts: boolean; git: boolean } = { transcripts: true, git: true },
+): Promise<DecisionCandidate[]> {
     const needle = project?.toLowerCase();
     const all: DecisionCandidate[] = [];
-    for (const s of sessions) {
-        if (needle && !s.projectSlug.toLowerCase().includes(needle)) continue;
-        all.push(...findDecisions(s));
+
+    if (sources.transcripts) {
+        // Sidechains excluded: subagent turns are instructions I wrote to an agent,
+        // not decisions taken with a human.
+        for (const s of await loadSessions(archiveDir, false)) {
+            if (needle && !s.projectSlug.toLowerCase().includes(needle)) continue;
+            all.push(...findDecisions(s));
+        }
     }
+
+    if (sources.git) {
+        // Transcripts hold the deliberation; git holds what survived it, and is
+        // not deleted on a retention timer. "Was this decided" wants both.
+        for (const c of await findGitDecisions()) {
+            if (needle && !c.projectSlug.toLowerCase().includes(needle)) continue;
+            all.push(c);
+        }
+    }
+
     return all;
 }
 
@@ -340,7 +359,10 @@ function printCandidate(c: DecisionCandidate, withContext: boolean): void {
     const id = (c.sessionId ?? "????????").slice(0, 8);
     console.log(`${when}  ${KIND_LABEL[c.kind] ?? c.kind}  ${c.text}`);
     if (withContext && c.context) console.log(`${" ".repeat(18)}  ↳ on: ${c.context}`);
-    console.log(`${" ".repeat(18)}  ${id} · ${c.sessionTitle ?? "(untitled)"} · ${c.projectSlug}`);
+    // A git subject is its own citation title, so printing both repeats the line.
+    const title = c.sessionTitle && c.sessionTitle !== c.text ? `${c.sessionTitle} · ` : "";
+    const mark = c.source === "git" ? "git" : "  ·";
+    console.log(`${" ".repeat(18)}  ${mark} ${id} · ${title}${c.projectSlug}`);
     console.log("");
 }
 
@@ -377,13 +399,15 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
     const limitRaw = flagValue(argv, "--limit");
     const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
 
+    const sources = { transcripts: !argv.includes("--git-only"), git: !argv.includes("--no-git") };
+
     const terms = queryTerms(query);
     if (terms.length === 0) {
         console.error("Error: no searchable words in that question.");
         return 2;
     }
 
-    const all = await collectDecisions(archiveDir, project);
+    const all = await collectDecisions(archiveDir, project, sources);
     const ranked = all
         .map((c) => ({ c, s: scoreAgainstQuery(c, terms) }))
         .filter((x) => x.s > 0)
@@ -410,8 +434,9 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     const limit = limitRaw === undefined ? 40 : Number.parseInt(limitRaw, 10);
     const withContext = argv.includes("--context");
     const markdown = argv.includes("--markdown");
+    const sources = { transcripts: !argv.includes("--git-only"), git: !argv.includes("--no-git") };
 
-    let all = await collectDecisions(archiveDir, project);
+    let all = await collectDecisions(archiveDir, project, sources);
     if (kind) {
         if (!(kind in KIND_LABEL)) {
             console.error(`Error: --kind must be one of ${Object.keys(KIND_LABEL).join(", ")}`);
