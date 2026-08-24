@@ -33,7 +33,7 @@ Ordered by what it costs to learn.
 ## Scope
 
 - **Platform:** CLI first. A query, an answer, a citation.
-- **Sources, strictly in order of permission already held:** local agent transcripts (4 tools) → Jira comments → git history. **Never Teams.**
+- **Sources, strictly in order of permission already held:** Claude Code transcripts → Jira comments → git history. **Never Teams.** (Codex, Gemini and Antigravity readers were cut after measurement showed they hold essentially no data — see the `ROADMAP.md` decisions log.)
 - **Tech stack:** **TypeScript** (Node, distributed via `npm`/`npx`). Decided 2026-08-24 — see the `ROADMAP.md` decisions log. Chosen for distribution reach over home-language velocity, because constraint #4 makes distribution the point.
 - **MVP:** see `ROADMAP.md`.
 
