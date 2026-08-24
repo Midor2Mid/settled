@@ -90,7 +90,12 @@ const RULES: readonly Rule[] = [
     {
         kind: "rejection",
         role: "human",
-        weight: 5,
+        // Weight 6, above the generic-negation constraint rule at 5. Both match
+        // "don't", and ties are won by whichever rule is listed first — which
+        // silently filed "I don't like this idea, more ideas?" as a constraint,
+        // losing the clearest rejection in the corpus. A specific match must beat
+        // a generic one, and rejections are the highest-value kind.
+        weight: 6,
         // Rebuilt from data, not intuition. An audit of 269 undetected short human
         // turns across 314 sessions found that explicit rejection ("I don't like
         // this") is rare. The real shapes are:

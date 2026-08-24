@@ -57,6 +57,16 @@ test('"No need" opens with "no" but rejects nothing', () => {
     assert.ok(!kinds.includes("rejection"), `expected no rejection, got ${kinds.join(",")}`);
 });
 
+test("explicit rejection beats generic negation on a tie", () => {
+    // "I don't like this idea, more ideas?" matches both the rejection rule and
+    // the generic-negation constraint rule. Both scored 5, and ties go to
+    // whichever is listed first — so the clearest rejection in the corpus was
+    // silently filed as a constraint. A specific match must beat a generic one.
+    const kinds = kindsFor("I don't like this idea, more ideas?");
+    assert.ok(kinds.includes("rejection"), `expected rejection, got ${kinds.join(",")}`);
+    assert.ok(!kinds.includes("constraint"), "generic negation must not win the tie");
+});
+
 test("a long additive message is not a redo request", () => {
     // Observed false positive: "another idea like ..." inside a 340-character
     // message is additive. Length is the discriminator, not sentiment.

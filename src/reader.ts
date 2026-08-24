@@ -147,6 +147,10 @@ const IGNORED_LINE_TYPES = new Set([
     "last-prompt",
     "ai-title", // consumed separately, for the title
     "system",
+    // Surfaced by the unhandled-type census on 2026-08-25, from artifact
+    // watching. Bookkeeping, no conversational content.
+    "artifact-comment-monitor",
+    "artifact-autoreact-ledger",
 ]);
 
 export async function readSession(filePath: string): Promise<Session> {
