@@ -1,0 +1,47 @@
+# Language not yet decided (see ROADMAP week 0) — covering both.
+
+# Node
+node_modules/
+dist/
+build/
+out/
+*.tsbuildinfo
+package-lock.json
+
+# .NET
+bin/
+obj/
+*.user
+appsettings.local.json
+
+# Env & secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.npmrc
+!.npmrc.example
+
+# Extracted transcripts and decision output — real session content, never commit.
+# Published logs are curated by hand into ./published/ deliberately.
+transcripts/
+extracted/
+*.session.json
+!published/
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test / coverage
+coverage/
+.nyc_output/
+TestResults/
