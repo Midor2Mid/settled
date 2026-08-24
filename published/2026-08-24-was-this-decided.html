@@ -287,6 +287,21 @@
 
   .entry.reject .x { color: var(--warn); }
 
+  .entry.withheld {
+    background: var(--warn-dim);
+    margin: 0 -0.7rem;
+    padding: 0.62rem 0.7rem;
+  }
+
+  .entry.withheld .x {
+    font-family: var(--f-mono);
+    font-size: 0.82rem;
+    font-style: normal;
+    color: var(--warn);
+  }
+
+  .entry.withheld .k { color: var(--warn); }
+
   /* ---------- footer ---------- */
 
   .colophon {
@@ -393,33 +408,21 @@
     <div class="phase">
       <div class="phase-head">
         <span class="phase-span">02h – 03h</span>
-        <span class="phase-name">Ideation, and five rejections</span>
+        <span class="phase-name">Ideation, and four rejections</span>
         <p class="phase-gloss">
-          Around thirty product ideas proposed and turned down. The rejections are the most
-          valuable entries here: they are the only surviving record of why the obvious options
-          were not taken.
+          Around thirty product ideas proposed and turned down. Rejections are the most valuable
+          thing the extractor finds — they are the only surviving record of why the obvious options
+          were not taken — so they are counted here, but not quoted. A person's exact words turning
+          down an idea are theirs to publish, not a tool's.
         </p>
       </div>
-
-      <div class="entry human reject">
-        <span class="t">02h</span><span class="k" data-kind="no">no</span>
-        <span class="x">I need something more useful</span>
+      <div class="entry withheld">
+        <span class="t">02h</span><span class="k" data-kind="—">·</span>
+        <span class="x">4 rejections withheld</span>
       </div>
       <div class="entry machine">
         <span class="t">02h</span><span class="k" data-kind="said">said</span>
         <span class="x">It's that the same ambiguity is re-litigated every eighteen months, because the answer is sitting in a comment on a ticket closed in 2023 that nobody can find.</span>
-      </div>
-      <div class="entry human reject">
-        <span class="t">02h</span><span class="k" data-kind="no">no</span>
-        <span class="x">Can put more creativity into it?</span>
-      </div>
-      <div class="entry human reject">
-        <span class="t">03h</span><span class="k" data-kind="won't">won't</span>
-        <span class="x">I don't like this idea, more ideas?</span>
-      </div>
-      <div class="entry human reject">
-        <span class="t">03h</span><span class="k" data-kind="no">no</span>
-        <span class="x">nothing here feels worth a year, want bigger scale</span>
       </div>
       <div class="entry machine">
         <span class="t">03h</span><span class="k" data-kind="said">said</span>
@@ -432,38 +435,22 @@
         <span class="phase-span">09h – 10h</span>
         <span class="phase-name">Reframing</span>
         <p class="phase-gloss">
-          The constraint that reset everything: tools that catch a model's mistakes are priced off
-          a defect rate that is falling. Build with the tailwind, not against it.
+          The constraint that reset everything, and it arrived in one of the withheld rejections:
+          tools that catch a model's mistakes are priced off a defect rate that is falling. Build
+          with the tailwind, not against it.
         </p>
       </div>
-
-      <div class="entry human reject">
-        <span class="t">09h</span><span class="k" data-kind="no">no</span>
-        <span class="x">New ideas, more close with myself or developers problems</span>
+      <div class="entry withheld">
+        <span class="t">09h</span><span class="k" data-kind="—">·</span>
+        <span class="x">5 rejections withheld</span>
       </div>
       <div class="entry machine">
         <span class="t">10h</span><span class="k" data-kind="said">said</span>
         <span class="x">Never ingest your employer's tickets or house-style skill. The moment it does, it's employer IP and the stall reopens.</span>
       </div>
-      <div class="entry human reject pivot">
-        <span class="t">10h</span><span class="k" data-kind="no">no</span>
-        <span class="x">AI now do the coding and it also resolve the conflicts already, give me better ideas</span>
-      </div>
-      <div class="entry human reject">
-        <span class="t">10h</span><span class="k" data-kind="no">no</span>
-        <span class="x">more ideas like #2</span>
-      </div>
-      <div class="entry human reject">
-        <span class="t">10h</span><span class="k" data-kind="no">no</span>
-        <span class="x">Maybe need some ideas closer to me, resolving my problems or more generals problems/painpoints</span>
-      </div>
       <div class="entry human">
         <span class="t">10h</span><span class="k" data-kind="wants">wants</span>
         <span class="x">I feel interesting about future issues ideas</span>
-      </div>
-      <div class="entry human reject">
-        <span class="t">10h</span><span class="k" data-kind="no">no</span>
-        <span class="x">more ideas</span>
       </div>
       <div class="entry machine">
         <span class="t">10h</span><span class="k" data-kind="said">said</span>
@@ -587,6 +574,13 @@
       as a human rejection in the 15h block. It reads like an instruction because it is one — just not
       from a person. Deterministic extraction makes that mistake visible in one line of output,
       which is the entire argument for it.
+    </p>
+    <p>
+      <strong>Nine rejections are counted but not quoted.</strong> They are shown as withheld
+      rows. The extractor found them and they carried the day's most consequential turns, but
+      reproducing someone's exact words rejecting an idea is a separate decision from publishing
+      the fact that they did. Nothing else in the log is redacted, and no entry has been
+      reworded — the remaining lines are literal.
     </p>
     <p>
       <strong>Anything older than the retention window is gone permanently</strong>, along with
