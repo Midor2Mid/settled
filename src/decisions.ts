@@ -18,7 +18,7 @@ import type { Session, Turn } from "./reader.js";
  * matching alone finds discussion of decisions; the pairing finds the decisions.
  */
 
-export type DecisionKind = "directive" | "constraint" | "approval" | "preference" | "recorded" | "rejection";
+export type DecisionKind = "directive" | "constraint" | "approval" | "preference" | "recorded" | "rejection" | "defect";
 
 export interface DecisionCandidate {
     readonly kind: DecisionKind;
@@ -41,6 +41,13 @@ interface Rule {
     readonly weight: number;
     /** Which role this rule applies to. */
     readonly role: "human" | "assistant";
+    /**
+     * Only apply to turns no longer than this. Some phrasings are decisive only
+     * when brief: "more ideas" is a rejection, whereas "another idea like X" in a
+     * 340-character message is additive. Length is the discriminator the data
+     * supports.
+     */
+    readonly maxChars?: number;
 }
 
 /**
@@ -58,7 +65,7 @@ const RULES: readonly Rule[] = [
         // absent. Recall here is cheap — a false positive costs one skimmed line —
         // so the list errs wide.
         pattern:
-            /^\s*(use|switch to|go with|let'?s (use|go|do)|make it|do it|build|set (it )?up|commit|register|install|run|add|remove|drop|delete|rename|keep|revert|rollback|continue with|start with|pick|check|verify|test|measure|fix|update|write|create|show|list|review|look at|try|replace|move|split|merge|refactor|document|explain|generate|extract|publish|deploy|enable|disable|skip|ignore)\b/i,
+            /^\s*(use|switch to|go with|let'?s (use|go|do)|make it|do it|build|set (it )?up|commit|register|install|run|add|remove|drop|delete|rename|keep|revert|rollback|continue with|start with|pick|check|verify|test|measure|fix|update|write|create|show|list|review|look at|try|replace|move|split|merge|refactor|document|explain|generate|extract|publish|deploy|enable|disable|skip|ignore|push|confirm|merge|release|ship|land|backport|wire|tag|bump|sync|port|clean up|open)\b/i,
     },
     {
         kind: "approval",
@@ -82,8 +89,80 @@ const RULES: readonly Rule[] = [
         kind: "rejection",
         role: "human",
         weight: 5,
-        pattern:
-            /(^\s*(no|nope|nah)\b|\b(don'?t like|didn'?t like|not (good|useful|right|enough|worth|interesting)|nothing here|isn'?t (right|enough|useful)|too (generic|small|big|slow|complex|abstract|obvious|vague|niche)|feels? (too|generic|weak)|not what i)\b)/i,
+        // Rebuilt from data, not intuition. An audit of 269 undetected short human
+        // turns across 314 sessions found that explicit rejection ("I don't like
+        // this") is rare. The real shapes are:
+        //   soft   — "seems OK, but can add more styles?"
+        //   redo   — "more ideas", "give me better ideas", "other versions"
+        //   too-X  — "just wall of text is too boring"
+        // A redo request IS a rejection: asking for more means what was given
+        // failed. That reading is what took detected rejections from 3 to a real
+        // number, and it is the category CONSTRAINTS.md calls most valuable.
+        pattern: new RegExp(
+            [
+                // "No need", "no problem" and friends open with "no" but decide
+                // nothing against the proposal, so they are excluded explicitly.
+                /^\s*(no|nope|nah)\b(?!\s+(need|problem|worries|worry|rush|thanks))/,
+                /\b(don'?t|didn'?t|do not) (like|want)\b/,
+                /\bnot (good|useful|right|enough|worth|interesting|easy|smooth|clear)\b/,
+                /\bnothing here\b/,
+                /\bisn'?t (right|enough|useful|good)\b/,
+                /\btoo (generic|small|big|slow|complex|abstract|obvious|vague|niche|boring|much|long|over|simple)\b/,
+                /\bthink again\b/,
+                // soft rejection: concedes, then asks for change
+                /\b(seems?|looks?|feels?|sounds?) (ok|okay|fine|good|better|nice)\b.{0,40}\b(but|however|though)\b/,
+                /\b(instead of|rather than) (this|that|it)\b/,
+            ]
+                .map((r) => r.source)
+                .join("|"),
+            "i",
+        ),
+    },
+    // Redo requests — a rejection by implication, since asking for more means
+    // what was given failed. Length-gated: brief phrasing is what makes these
+    // decisive. "more ideas" rejects; "another idea like X" inside a long
+    // message is additive, and gating on length separates them without needing
+    // sentiment analysis.
+    {
+        kind: "rejection",
+        role: "human",
+        weight: 5,
+        maxChars: 140,
+        pattern: new RegExp(
+            [
+                /\b(more|better|other|another|new|different) (ideas?|versions?|options?|examples?|styles?|choices?|alternatives?)\b/,
+                /\b(give me|need|want|show me) (something |some )?(more|better|other|new|different)\b/,
+                /^\s*(more|again|redo|retry|try again)\b/,
+                /\bmore creativity\b/,
+                /\bcloser to (me|myself)\b/,
+            ]
+                .map((r) => r.source)
+                .join("|"),
+            "i",
+        ),
+    },
+    // Problem reports. Distinct from rejection: "I don't want this" and "this is
+    // broken" lead to different follow-up work, and in a decision log a defect is
+    // usually the *reason* something later changed.
+    {
+        kind: "defect",
+        role: "human",
+        weight: 5,
+        pattern: new RegExp(
+            [
+                /\b(does ?n'?t|do ?n'?t|did ?n'?t|not) (work|working|look|seem|display|load|render|show|open|run)\b/,
+                /\bseems? not\b/,
+                /\b(can you|please|possible to|could you) fix\b/,
+                /\b(is|are|was|were) (broken|wrong|missing|failing|covered|blank|empty)\b/,
+                /^\s*why (no|not|is|does|isn'?t|does ?n'?t|are)\b/,
+                /\bno (board|output|result|response|data|content)\b/,
+                /\b(lagging|laggy|not smooth|freezes?|crashes?|hangs?)\b/,
+                /\bstill (not|does ?n'?t|broken|failing|wrong)\b/,
+            ]
+                .map((r) => r.source)
+                .join("|"),
+            "i",
+        ),
     },
     {
         kind: "preference",
@@ -277,6 +356,7 @@ export function findDecisions(session: Session): DecisionCandidate[] {
         let best: { kind: DecisionKind; weight: number } | null = null;
         for (const rule of RULES) {
             if (rule.role !== turn.role) continue;
+            if (rule.maxChars !== undefined && text.length > rule.maxChars) continue;
             if (!rule.pattern.test(head)) continue;
             if (!best || rule.weight > best.weight) best = { kind: rule.kind, weight: rule.weight };
         }

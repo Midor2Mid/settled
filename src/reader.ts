@@ -86,9 +86,17 @@ const INJECTION_MARKERS: readonly string[] = [
     "Caveat: The messages below were generated",
     "[Request interrupted",
     "This session is being continued from a previous conversation",
+    // Found by auditing undetected short human turns: these were being counted as
+    // the human speaking, which inflates human-turn counts and pollutes extraction.
+    "(Re-invocation of",
+    "Re-invocation of /",
 ];
 
+/** Pasted-image placeholders, e.g. "image original 2082x1295". Not speech. */
+const IMAGE_PLACEHOLDER = /^\s*image\s+original\s+\d+x\d+/i;
+
 function looksInjected(text: string): boolean {
+    if (IMAGE_PLACEHOLDER.test(text)) return true;
     const head = text.slice(0, 400);
     return INJECTION_MARKERS.some((m) => head.includes(m));
 }

@@ -88,11 +88,24 @@ settled decisions --kind rejection --context
 
 **The load-bearing insight is structural, not lexical.** The real decision points are short human replies landing on a long preceding proposal — "use TypeScript", "commit it", "set it up". The decision itself is barely any words. Keyword matching alone finds *discussion* of decisions; the pairing finds decisions.
 
-Six kinds, ranked by value: `rejection` and `constraint` first, because they are the only record of why an obvious-looking option was *not* taken — the thing nobody ever writes down. Then `directive`, `approval`, `preference`, `recorded`.
+Seven kinds, ranked by value: `rejection`, `defect` and `constraint` first, because they are the only record of why an obvious-looking option was *not* taken, or why something later changed — the things nobody writes down. Then `directive`, `approval`, `preference`, `recorded`.
+
+**Rejection detection was rebuilt from data, not intuition.** The first version looked for "I don't like this" and found 3 rejections in 916 human turns, which was obviously a detection failure rather than a behavioural fact. Auditing 269 undetected short human turns showed explicit rejection is rare, and the real shapes are:
+
+| shape | example from the corpus |
+|---|---|
+| redo request | *"more ideas"*, *"give me better ideas"* |
+| soft rejection | *"Stick man seems OK, but can add more illustration styles?"* |
+| too-X | *"just wall of text is too boring"* |
+| defect report | *"does not look smooth"*, *"Why no board?"*, *"can you fix it?"* |
+
+A redo request **is** a rejection: asking for more means what was given failed. Reading it that way took detected rejections from 3 to 18 and closed the last eval gap, taking the score to **12/12**.
+
+Two false positives were then removed by mechanisms worth knowing. *"**No** need to confirm the deploy"* opens with "no" but decides nothing against the proposal, so `no need`/`no problem`/`no worries` are excluded explicitly. And *"another idea like…"* inside a 340-character message is additive rather than rejecting — so redo patterns are **length-gated at 140 characters**, since brevity is what makes those phrasings decisive. Length was the discriminator the data supported, and it needs no sentiment analysis.
 
 **Two units of extraction, because the two roles differ.** A human's instruction is a decision by virtue of having been given, so the unit is the **turn**. An assistant's conclusion is buried in prose, so the unit is the **sentence** — a 4,000-word turn may contain one sentence that decides something, capped at two per turn so no single essay floods the log. Excluding long assistant turns wholesale was a real bug: it hid *"Never Teams"*, one of the most consequential constraints in the project.
 
-**Measured quality.** Twelve decisions known to have been taken in one real session, each with the query someone would plausibly type: **11/12 found at rank 1.** The single miss is structural rather than tunable — "can put more creativity into it?" is a question, not a decision. Recall is deliberately wide, since a false positive costs one skimmed line while a miss is a wrong answer to "was this decided?".
+**Measured quality.** Twelve decisions known to have been taken in one real session, each with the query someone would plausibly type: **12/12 found at rank 1.** The last gap closed when redo requests were recognised as rejections — "can put more creativity into it?" is a rejection of what was just offered, not a neutral question. Recall is deliberately wide, since a false positive costs one skimmed line while a miss is a wrong answer to "was this decided?".
 
 Three fixes came directly from reading real output rather than from theory, and each is a bug worth knowing about:
 

@@ -316,6 +316,7 @@ const KIND_LABEL: Record<string, string> = {
     directive: "did",
     constraint: "won't",
     rejection: "no",
+    defect: "broke",
     approval: "ok'd",
     preference: "wants",
     recorded: "said",
