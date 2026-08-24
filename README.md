@@ -29,4 +29,6 @@ See `PRODUCT.md` for the problem and target user, and **`CONSTRAINTS.md` before 
 
 ## Getting started
 
-_(Nothing runnable yet. First decision, before any code: language. C# is home; the distribution channels that matter here are Node-shaped. Decide in week 0, record it in the ROADMAP decisions log, and do not revisit it in week 3.)_
+**TypeScript**, distributed via `npm` / `npx` — decided 2026-08-24, reasoning in the `ROADMAP.md` decisions log.
+
+_(Nothing runnable yet. Next: `npm init`, a `bin` entry, and the first transcript reader — see `ROADMAP.md` week 1–2.)_

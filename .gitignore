@@ -1,18 +1,13 @@
-# Language not yet decided (see ROADMAP week 0) — covering both.
+# TypeScript / Node — decided 2026-08-24, see ROADMAP decisions log.
 
-# Node
 node_modules/
 dist/
 build/
 out/
 *.tsbuildinfo
-package-lock.json
 
-# .NET
-bin/
-obj/
-*.user
-appsettings.local.json
+# NOTE: package-lock.json is deliberately NOT ignored. This ships as an npm
+# package, so a committed lockfile is what makes installs reproducible.
 
 # Env & secrets — never commit
 .env
@@ -44,4 +39,3 @@ Thumbs.db
 # Test / coverage
 coverage/
 .nyc_output/
-TestResults/

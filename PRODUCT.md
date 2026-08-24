@@ -34,7 +34,7 @@ Ordered by what it costs to learn.
 
 - **Platform:** CLI first. A query, an answer, a citation.
 - **Sources, strictly in order of permission already held:** local agent transcripts (4 tools) → Jira comments → git history. **Never Teams.**
-- **Tech stack:** open question. C# is the home language, but the distribution channels that matter here — the Claude Code plugin marketplace, `npx`, `r/ClaudeAI` — are Node-shaped. Decide before week 1, not during week 3.
+- **Tech stack:** **TypeScript** (Node, distributed via `npm`/`npx`). Decided 2026-08-24 — see the `ROADMAP.md` decisions log. Chosen for distribution reach over home-language velocity, because constraint #4 makes distribution the point.
 - **MVP:** see `ROADMAP.md`.
 
 ## Open questions / risks
