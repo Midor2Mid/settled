@@ -1,6 +1,6 @@
 # Settled (working name — trivial to rename now, painful later)
 
-> Answers one question — **"was this decided, and where?"** — with a citation, by extracting decisions from the streams you already have permission to read: your AI agent transcripts, your Jira comments, your git history.
+> Answers one question — **"was this decided, and where?"** — with a citation, by extracting decisions from the streams you already have permission to build on: your AI agent transcripts, and your own git history.
 
 ## The problem
 
@@ -33,7 +33,7 @@ Ordered by what it costs to learn.
 ## Scope
 
 - **Platform:** CLI first. A query, an answer, a citation.
-- **Sources, strictly in order of permission already held:** Claude Code transcripts → Jira comments → git history. **Never Teams.** (Codex, Gemini and Antigravity readers were cut after measurement showed they hold essentially no data — see the `ROADMAP.md` decisions log.)
+- **Sources, strictly in order of permission already held:** Claude Code transcripts → git history. **Never Teams**, and **Jira blocked** — holding the token is permission to read, not to build on, and the only Jira here is the employer's. See `CONSTRAINTS.md` #3. (Codex, Gemini and Antigravity readers were cut after measurement showed they hold essentially no data — see the `ROADMAP.md` decisions log.)
 - **Tech stack:** **TypeScript** (Node, distributed via `npm`/`npx`). Decided 2026-08-24 — see the `ROADMAP.md` decisions log. Chosen for distribution reach over home-language velocity, because constraint #4 makes distribution the point.
 - **MVP:** see `ROADMAP.md`.
 

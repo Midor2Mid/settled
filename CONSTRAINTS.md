@@ -26,7 +26,7 @@ Corollary: **it may never ask me to curate.** Fully automatic, wrong sometimes, 
 
 ## 3. Never Teams
 
-**Sources strictly in order of permission already held: local agent transcripts → Jira comments → git history.**
+**Sources strictly in order of permission already held: local agent transcripts → git history.**
 
 *The kill it came from:* `../decision-align/` — this same idea, with Teams as the pipe. It is the most thoroughly documented folder in this workspace and it never shipped, because the first engineering step was "obtain a tenant admin."
 
@@ -36,7 +36,17 @@ The access reality, which is worse than it looks:
 - Every permissionless escape closes. Delegated own-chats consent is off by default in enterprise tenants. Custom-app upload is usually disabled. Reading the local Teams client cache is undocumented Chromium storage *and* precisely what an employer's DLP exists to catch — that is not a stall, that is an incident.
 - **M365 Copilot Memory went GA in January 2026**, and Teams now shows a proactive "want me to catch you up?" prompt when you join late. The stated pain is a shipped, bundled feature.
 
-Jira is the human-stream source that satisfies this constraint: the same pain, the token is already held, an Atlassian MCP connection already exists, `functional-precedent` already mines closed tickets — and it is the one source where the reader is genuinely blocked and asking.
+~~Jira is the human-stream source that satisfies this constraint.~~ **Corrected 2026-08-25, and the correction is the more useful rule.**
+
+This constraint is about **access** — whether a source can be read without a stranger's permission. Jira passes that test: the token is held, an Atlassian MCP connection exists, and `functional-precedent` already mines closed tickets. It fails a *different* test, recorded the same day this project started:
+
+> Never ingest your employer's tickets or house-style skill. The moment it does, it's employer IP and the stall reopens.
+
+**Holding a token is permission to read. It is not permission to build a product on.** The only Jira reachable here is the employer's, so ingesting it makes this product carry employer IP — a licensing question, which no amount of held credentials answers.
+
+So Jira is **blocked, not deferred**, and git history takes its place in the order. It unblocks only if a Jira exists that is not the employer's.
+
+Keep the two questions distinct for every future source: *can I reach it* and *may I build on it* have different answers, and only the first is about permissions. This constraint conflated them for a day. The contradiction was caught by running `settled ask "jira employer tickets"` over this project's own transcripts — the product working on itself, before any code was written against the wrong source.
 
 ## 4. The output is the deliverable, not the tool
 
