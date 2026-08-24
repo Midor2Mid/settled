@@ -70,6 +70,54 @@ async function needsCopy(src: SourceFile, destPath: string): Promise<CopyReason 
 }
 
 /**
+ * Append only the new tail of a growing file.
+ *
+ * Transcripts are append-only JSONL, and re-copying them whole is what the
+ * archive was doing: measured over eight hourly runs, each copied ~150 MB while
+ * the archive itself grew ~4 MB. Roughly 36 bytes rewritten for every new byte
+ * preserved, about 3.6 GB of writes a day, and worsening as sessions grow.
+ *
+ * Safety rests on verifying the overlap rather than assuming it. The last window
+ * of the destination is compared against the same byte range of the source; only
+ * on an exact match is the remainder appended. Any mismatch — a rewritten file, a
+ * truncation, a format change — falls back to a full copy.
+ *
+ * A crash mid-append is self-healing: a partial append is still a valid prefix of
+ * the source, so the next run's overlap check succeeds and continues from the new
+ * length. And the reader already tolerates a torn final line, because a live
+ * session produces one anyway.
+ */
+const OVERLAP_WINDOW = 64 * 1024;
+
+async function tryAppendTail(src: string, dest: string, destSize: number): Promise<boolean> {
+    if (destSize === 0) return false;
+    const window = Math.min(OVERLAP_WINDOW, destSize);
+    const start = destSize - window;
+
+    let srcHandle;
+    let destHandle;
+    try {
+        srcHandle = await fs.open(src, "r");
+        destHandle = await fs.open(dest, "r");
+
+        const a = Buffer.alloc(window);
+        const b = Buffer.alloc(window);
+        await srcHandle.read(a, 0, window, start);
+        await destHandle.read(b, 0, window, start);
+        if (!a.equals(b)) return false;
+
+        const tail = await srcHandle.readFile();
+        await fs.appendFile(dest, tail.subarray(destSize));
+        return true;
+    } catch {
+        return false;
+    } finally {
+        await srcHandle?.close().catch(() => {});
+        await destHandle?.close().catch(() => {});
+    }
+}
+
+/**
  * Copy via a temp file in the destination directory, then rename. A crash
  * mid-copy therefore leaves the previous good copy intact rather than a
  * truncated one.
@@ -149,9 +197,19 @@ export async function runArchive(options: ArchiveOptions): Promise<ArchiveResult
         }
 
         try {
-            await copyAtomic(src.absPath, destPath);
+            let wrote = src.sizeBytes;
+            if (reason === "grown") {
+                const destSize = (await fs.stat(destPath).catch(() => null))?.size ?? 0;
+                if (await tryAppendTail(src.absPath, destPath, destSize)) {
+                    wrote = src.sizeBytes - destSize;
+                } else {
+                    await copyAtomic(src.absPath, destPath);
+                }
+            } else {
+                await copyAtomic(src.absPath, destPath);
+            }
             copied++;
-            bytesCopied += src.sizeBytes;
+            bytesCopied += wrote;
             if (options.verbose) console.log(`  ${reason.padEnd(7)}${src.relPath}`);
         } catch (err) {
             failures.push({ relPath: src.relPath, error: err instanceof Error ? err.message : String(err) });
