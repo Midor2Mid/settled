@@ -273,9 +273,9 @@ export async function readSession(filePath: string): Promise<Session> {
     };
 }
 
-/** Every transcript in the archive, newest-modified first. */
-export async function listTranscriptFiles(archiveDir: string): Promise<string[]> {
-    const root = path.join(archiveDir, "projects");
+/** Every transcript under a root containing a `projects/` directory, newest first. */
+export async function listTranscriptFiles(rootDir: string): Promise<string[]> {
+    const root = path.join(rootDir, "projects");
     const found: { file: string; mtime: number }[] = [];
 
     const walk = async (dir: string): Promise<void> => {

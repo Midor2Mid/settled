@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { runArchive, resolveArchiveDir } from "./archive.js";
 import { resolveSourceRoots } from "./sources.js";
 import { listTranscriptFiles, readSession, type Session, type TurnRole } from "./reader.js";
+import { findDecisions, queryTerms, scoreAgainstQuery, type DecisionCandidate } from "./decisions.js";
 
 const USAGE = `settled — answers "was this decided, and where?"
 
@@ -9,6 +11,8 @@ Usage:
   settled archive [options]        Copy Claude Code transcripts somewhere durable
   settled sessions [options]       List archived sessions, newest first
   settled show <id-prefix> [opts]  Print one session's conversation
+  settled ask "<question>"         Was this decided, and where?
+  settled decisions [options]      Every decision candidate, newest first
 
 Common options:
   --archive <dir>   Archive location (default: %LOCALAPPDATA%\\settled\\archive,
@@ -33,6 +37,17 @@ show options:
   --thinking        Include the assistant's reasoning blocks.
   --tools           Include tool_use / tool_result markers.
   --full            Do not truncate long turns.
+
+ask / decisions options:
+  --project <text>  Only sessions whose project slug contains <text>.
+  --limit <n>       How many to show (ask: 8, decisions: 40). 0 for all.
+  --kind <k>        Only directive | constraint | approval | preference | recorded.
+  --context         Show what each decision was a reply to.
+  --markdown        Emit a citable Markdown log instead of terminal output.
+
+Extraction is deterministic and citation-first: every line is literal text from
+a transcript, so it can be wrong but never invented. It finds candidates; you
+judge them.
 
 Why archive first: Claude Code prunes old transcripts on a retention timer.
 Whatever is not copied out is eventually gone, so the archive runs before any
@@ -121,19 +136,37 @@ async function cmdArchive(argv: readonly string[]): Promise<number> {
     return 0;
 }
 
-async function loadSessions(archiveDir: string, includeSidechains: boolean): Promise<Session[]> {
-    const files = await listTranscriptFiles(archiveDir);
-    const sessions: Session[] = [];
-    for (const file of files) {
-        try {
-            const s = await readSession(file);
+/**
+ * Sessions from the archive *and* the live Claude directory.
+ *
+ * Reading the archive alone is a correctness bug for a "was this decided?" tool:
+ * the archive lags up to an hour behind the scheduled run, so a decision taken
+ * twenty minutes ago is answered with "never settled" — the misleading silence
+ * this product exists to remove. Live wins on ties, since a growing session file
+ * is a superset of the copy taken earlier.
+ */
+async function loadSessions(archiveDir: string, includeSidechains: boolean, liveDir?: string): Promise<Session[]> {
+    const roots = [archiveDir, liveDir ?? resolveSourceRoots().claudeDir];
+    const byKey = new Map<string, Session>();
+
+    for (const root of roots) {
+        for (const file of await listTranscriptFiles(root)) {
+            let s: Session;
+            try {
+                s = await readSession(file);
+            } catch {
+                continue; // one unreadable transcript must not abort the listing
+            }
             if (!includeSidechains && s.isSidechain) continue;
-            sessions.push(s);
-        } catch {
-            // A single unreadable transcript must not abort the listing.
+            // Sidechains share the parent's sessionId, so the filename must be
+            // part of the identity or they collapse into one another.
+            const key = `${s.id ?? "?"}|${path.basename(s.filePath)}`;
+            const existing = byKey.get(key);
+            if (!existing || s.turns.length >= existing.turns.length) byKey.set(key, s);
         }
     }
-    return sessions;
+
+    return [...byKey.values()].sort((a, b) => Date.parse(b.startedAt ?? "0") - Date.parse(a.startedAt ?? "0"));
 }
 
 async function cmdSessions(argv: readonly string[]): Promise<number> {
@@ -279,6 +312,128 @@ async function cmdShow(argv: readonly string[]): Promise<number> {
     return 0;
 }
 
+const KIND_LABEL: Record<string, string> = {
+    directive: "did",
+    constraint: "won't",
+    rejection: "no",
+    approval: "ok'd",
+    preference: "wants",
+    recorded: "said",
+};
+
+async function collectDecisions(archiveDir: string, project?: string): Promise<DecisionCandidate[]> {
+    // Sidechains excluded: subagent turns are instructions I wrote to an agent,
+    // not decisions taken with a human.
+    const sessions = await loadSessions(archiveDir, false);
+    const needle = project?.toLowerCase();
+    const all: DecisionCandidate[] = [];
+    for (const s of sessions) {
+        if (needle && !s.projectSlug.toLowerCase().includes(needle)) continue;
+        all.push(...findDecisions(s));
+    }
+    return all;
+}
+
+function printCandidate(c: DecisionCandidate, withContext: boolean): void {
+    const when = c.timestamp ? localStamp(c.timestamp) : "(no time)";
+    const id = (c.sessionId ?? "????????").slice(0, 8);
+    console.log(`${when}  ${KIND_LABEL[c.kind] ?? c.kind}  ${c.text}`);
+    if (withContext && c.context) console.log(`${" ".repeat(18)}  ↳ on: ${c.context}`);
+    console.log(`${" ".repeat(18)}  ${id} · ${c.sessionTitle ?? "(untitled)"} · ${c.projectSlug}`);
+    console.log("");
+}
+
+function printMarkdown(candidates: readonly DecisionCandidate[], heading: string): void {
+    console.log(`# ${heading}`);
+    console.log("");
+    console.log(
+        `Extracted from archived Claude Code transcripts. Every entry is literal text from a session, with a citation — run \`settled show <id>\` to read the surrounding conversation.`,
+    );
+    console.log("");
+    let lastDay = "";
+    for (const c of candidates) {
+        const day = c.timestamp ? localStamp(c.timestamp).slice(0, 10) : "undated";
+        if (day !== lastDay) {
+            console.log(`## ${day}`);
+            console.log("");
+            lastDay = day;
+        }
+        const time = c.timestamp ? localStamp(c.timestamp).slice(11) : "--:--";
+        console.log(`- **${time}** — ${c.text}`);
+        if (c.context) console.log(`  - *on:* ${c.context}`);
+        console.log(`  - \`${(c.sessionId ?? "").slice(0, 8)}\` · ${c.sessionTitle ?? "(untitled)"} · ${c.projectSlug}`);
+    }
+}
+
+async function cmdAsk(argv: readonly string[]): Promise<number> {
+    const query = argv.filter((a) => !a.startsWith("--"))[0];
+    if (!query) {
+        console.error('Error: ask needs a question, e.g. settled ask "which language"');
+        return 2;
+    }
+    const archiveDir = resolveArchiveDir(flagValue(argv, "--archive"));
+    const project = flagValue(argv, "--project");
+    const limitRaw = flagValue(argv, "--limit");
+    const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
+
+    const terms = queryTerms(query);
+    if (terms.length === 0) {
+        console.error("Error: no searchable words in that question.");
+        return 2;
+    }
+
+    const all = await collectDecisions(archiveDir, project);
+    const ranked = all
+        .map((c) => ({ c, s: scoreAgainstQuery(c, terms) }))
+        .filter((x) => x.s > 0)
+        .sort((a, b) => b.s - a.s || Date.parse(b.c.timestamp ?? "0") - Date.parse(a.c.timestamp ?? "0"));
+
+    if (ranked.length === 0) {
+        console.log(`Nothing decided about "${query}" in ${all.length} candidates across the archive.`);
+        console.log(`That is an answer: either it was never settled, or it was settled somewhere this cannot see.`);
+        return 1;
+    }
+
+    console.log(`"${query}" — ${ranked.length} of ${all.length} candidates match`);
+    console.log("");
+    for (const { c } of limit === 0 ? ranked : ranked.slice(0, limit)) printCandidate(c, true);
+    if (limit !== 0 && ranked.length > limit) console.log(`…${ranked.length - limit} more. --limit 0 for all.`);
+    return 0;
+}
+
+async function cmdDecisions(argv: readonly string[]): Promise<number> {
+    const archiveDir = resolveArchiveDir(flagValue(argv, "--archive"));
+    const project = flagValue(argv, "--project");
+    const kind = flagValue(argv, "--kind");
+    const limitRaw = flagValue(argv, "--limit");
+    const limit = limitRaw === undefined ? 40 : Number.parseInt(limitRaw, 10);
+    const withContext = argv.includes("--context");
+    const markdown = argv.includes("--markdown");
+
+    let all = await collectDecisions(archiveDir, project);
+    if (kind) {
+        if (!(kind in KIND_LABEL)) {
+            console.error(`Error: --kind must be one of ${Object.keys(KIND_LABEL).join(", ")}`);
+            return 2;
+        }
+        all = all.filter((c) => c.kind === kind);
+    }
+    all.sort((a, b) => Date.parse(b.timestamp ?? "0") - Date.parse(a.timestamp ?? "0"));
+    const shown = limit === 0 ? all : all.slice(0, limit);
+
+    if (markdown) {
+        printMarkdown(shown, `Decision log${project ? ` — ${project}` : ""}`);
+        return 0;
+    }
+
+    for (const c of shown) printCandidate(c, withContext);
+    console.log(`${shown.length} shown of ${all.length} candidate(s)${project ? ` in "${project}"` : ""}`);
+    const byKind = new Map<string, number>();
+    for (const c of all) byKind.set(c.kind, (byKind.get(c.kind) ?? 0) + 1);
+    console.log([...byKind].map(([k, v]) => `${k} ${v}`).join(", "));
+    return 0;
+}
+
 async function main(): Promise<number> {
     const argv = process.argv.slice(2);
     if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
@@ -293,6 +448,10 @@ async function main(): Promise<number> {
             return cmdSessions(argv.slice(1));
         case "show":
             return cmdShow(argv.slice(1));
+        case "ask":
+            return cmdAsk(argv.slice(1));
+        case "decisions":
+            return cmdDecisions(argv.slice(1));
         default:
             console.error(`Unknown command: ${command}\n`);
             console.log(USAGE);

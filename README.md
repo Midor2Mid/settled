@@ -73,6 +73,31 @@ Unhandled line types are reported at the end of `sessions` rather than swallowed
 
 One structural quirk worth knowing: **subagent transcripts carry the parent's `sessionId`**, so an id resolves to the main session plus one file per sidechain. `show` resolves to the main session and reports how many sidechains exist.
 
+### `settled ask` and `settled decisions`
+
+The product. `ask` is the pull interface — constraint #2 — and `decisions --markdown` emits the citable log that constraint #4 makes the actual deliverable.
+
+```
+settled ask "typescript"
+settled ask "which language" --limit 3
+settled decisions --project settled --markdown > decisions.md
+settled decisions --kind rejection --context
+```
+
+**Extraction is deterministic and citation-first.** No model is involved. Every line is literal text lifted from a transcript with a pointer back to it, so it can be *wrong* but never *invented*. An LLM extractor would carry exactly the disease constraint #1 exists to prevent: it fabricates a decision, the reader cannot tell, and there is no ground truth to check against. This finds candidates; you judge them.
+
+**The load-bearing insight is structural, not lexical.** The real decision points are short human replies landing on a long preceding proposal — "use TypeScript", "commit it", "set it up". The decision itself is barely any words. Keyword matching alone finds *discussion* of decisions; the pairing finds decisions.
+
+Six kinds, ranked by value: `rejection` and `constraint` first, because they are the only record of why an obvious-looking option was *not* taken — the thing nobody ever writes down. Then `directive`, `approval`, `preference`, `recorded`.
+
+**Measured quality.** Twelve decisions known to have been taken in one real session, each with the query someone would plausibly type: **10/12 found at rank 1.** The two misses are structural rather than tunable — one was a question rather than a decision ("can put more creativity into it?"), and one was a conclusion stated in assistant prose rather than a human instruction. Recall is deliberately wide, since a false positive costs one skimmed line while a miss is a wrong answer to "was this decided?".
+
+Three fixes came directly from reading real output rather than from theory, and each is a bug worth knowing about:
+
+- **`ask` reads the live Claude directory as well as the archive.** Reading only the archive meant anything decided since the last hourly run was answered with "never settled" — the misleading silence this product exists to remove.
+- **A match in the decision's own words outranks a match in its surroundings.** Without that, asking about "typescript" ranked two commit confirmations above the turn that literally said "use TypeScript".
+- **Misleading context is worse than no context.** The naive "pair it with whatever the assistant last said" is wrong whenever you change the subject — it paired "use TypeScript" with an unrelated commit summary that happened to quote an old commit message. Context is now dropped unless the reply genuinely shares vocabulary with the proposal.
+
 ### Scheduling
 
 It is worth nothing if it only runs when remembered. Registered hourly as `settled-archive`:

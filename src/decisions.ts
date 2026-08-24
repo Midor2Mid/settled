@@ -1,0 +1,272 @@
+import type { Session, Turn } from "./reader.js";
+
+/**
+ * Finds decision-shaped moments in a transcript.
+ *
+ * Deliberately **deterministic**. An LLM extractor would carry the exact failure
+ * that constraint #1 exists to prevent: it invents a decision, the reader cannot
+ * tell, and there is no ground truth to check it against. Every candidate here is
+ * literal text lifted from the transcript with a citation, so it can be wrong but
+ * never fabricated — and a false positive costs one skimmed line.
+ *
+ * This is a candidate finder, not an oracle. The human judges.
+ *
+ * The load-bearing insight is structural rather than lexical: **the real decision
+ * points are short human replies landing on a long preceding proposal.** "use
+ * TypeScript", "commit it", "set it up". The decision itself is barely any words;
+ * what was decided lives in the assistant turn immediately before it. Keyword
+ * matching alone finds discussion of decisions; the pairing finds the decisions.
+ */
+
+export type DecisionKind = "directive" | "constraint" | "approval" | "preference" | "recorded" | "rejection";
+
+export interface DecisionCandidate {
+    readonly kind: DecisionKind;
+    /** The literal text that constitutes the decision. Never paraphrased. */
+    readonly text: string;
+    /** What it was a decision *about* — the preceding assistant turn, if any. */
+    readonly context: string | null;
+    readonly score: number;
+    readonly timestamp: string | null;
+    readonly sessionId: string | null;
+    readonly sessionTitle: string | null;
+    readonly projectSlug: string;
+    /** Index into session.turns, so a caller can widen the citation. */
+    readonly turnIndex: number;
+}
+
+interface Rule {
+    readonly kind: DecisionKind;
+    readonly pattern: RegExp;
+    readonly weight: number;
+    /** Which role this rule applies to. */
+    readonly role: "human" | "assistant";
+}
+
+/**
+ * Patterns are anchored where the grammar allows it. An unanchored "use" matches
+ * every sentence containing the word; "^use" matches an instruction.
+ */
+const RULES: readonly Rule[] = [
+    // Human instructions — the strongest signal, because they are what actually happened.
+    {
+        kind: "directive",
+        role: "human",
+        weight: 5,
+        // Verb list widened after evaluation: "check the transcript formats" was
+        // a real instruction that went undetected purely because `check` was
+        // absent. Recall here is cheap — a false positive costs one skimmed line —
+        // so the list errs wide.
+        pattern:
+            /^\s*(use|switch to|go with|let'?s (use|go|do)|make it|do it|build|set (it )?up|commit|register|install|run|add|remove|drop|delete|rename|keep|revert|rollback|continue with|start with|pick|check|verify|test|measure|fix|update|write|create|show|list|review|look at|try|replace|move|split|merge|refactor|document|explain|generate|extract|publish|deploy|enable|disable|skip|ignore)\b/i,
+    },
+    {
+        kind: "approval",
+        role: "human",
+        weight: 4,
+        pattern: /^\s*(yes|yep|yeah|ok(ay)?|sure|approved?|agreed?|go ahead|proceed|ship it|lgtm|correct|right|exactly|do that|that one)\b/i,
+    },
+    // Constraints are the most valuable kind to preserve — they explain why an
+    // obvious-looking option was not taken, which is the thing nobody records.
+    {
+        kind: "constraint",
+        role: "human",
+        weight: 5,
+        pattern: /\b(don'?t|do not|never|no longer|stop|avoid|instead of|rather than|not the|without)\b/i,
+    },
+    // Rejections are the highest-value record and the least likely to be written
+    // down anywhere: they are the only trace of why an obvious-looking option was
+    // not taken. Without them a decision log reads as if nothing was ever
+    // considered and discarded.
+    {
+        kind: "rejection",
+        role: "human",
+        weight: 5,
+        pattern:
+            /(^\s*(no|nope|nah)\b|\b(don'?t like|didn'?t like|not (good|useful|right|enough|worth|interesting)|nothing here|isn'?t (right|enough|useful)|too (generic|small|big|slow|complex|abstract|obvious|vague|niche)|feels? (too|generic|weak)|not what i)\b)/i,
+    },
+    {
+        kind: "preference",
+        role: "human",
+        weight: 3,
+        // The bare forms matter: "want bigger scale" was missed by requiring a
+        // literal "I want". People drop the pronoun when giving direction.
+        pattern: /(\bi (want|prefer|like|need|think|feel)\b|^\s*(want|prefer|need)\b|\bwe should\b|\bbetter to\b|\bi'?d rather\b|\bfeels? (like|too)\b)/i,
+    },
+    // The assistant recording a choice. Weaker: it is often proposal rather than
+    // conclusion, which is exactly why the human pairing above matters more.
+    {
+        kind: "recorded",
+        role: "assistant",
+        weight: 3,
+        pattern: /\b(my call|my recommendation|decided|decision:|going with|i'?ll use|we'?ll use|chose|chosen|the answer is|verdict)\b/i,
+    },
+];
+
+/** Harness noise that survives the `meta` filter but is not a human decision. */
+const NOISE = /^\s*(continue|next|go on|more|thanks?|thank you|nice|cool|great|hmm+|\.|\?|!)\s*$/i;
+
+/** Short replies are decisions; long ones are discussion. */
+const SHORT_TURN_CHARS = 220;
+
+function collapse(text: string, max: number): string {
+    const flat = text.replace(/\s+/g, " ").trim();
+    return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+}
+
+/**
+ * The assistant turn a human reply is responding to. Walks back past tool
+ * traffic, which is the 94% of intervening turns that carry no proposal.
+ */
+function precedingProposal(turns: readonly Turn[], index: number): Turn | null {
+    for (let i = index - 1; i >= 0 && i >= index - 12; i--) {
+        const t = turns[i];
+        if (t?.role === "assistant" && t.text.trim().length > 0) return t;
+    }
+    return null;
+}
+
+const STOPWORDS = new Set([
+    "the","a","an","and","or","but","if","then","that","this","it","is","are","was","were","be","been",
+    "to","of","in","on","for","with","as","at","by","from","up","out","so","do","does","did","not",
+    "you","your","i","we","they","he","she","them","us","me","my","our","its","his","her",
+    "can","will","would","should","could","have","has","had","just","now","one","also","about",
+]);
+
+function contentWords(text: string): Set<string> {
+    const out = new Set<string>();
+    for (const w of text.toLowerCase().split(/[^a-z0-9.+#-]+/)) {
+        if (w.length > 2 && !STOPWORDS.has(w)) out.add(w);
+    }
+    return out;
+}
+
+/**
+ * Is the preceding assistant turn plausibly what this reply is answering?
+ *
+ * The naive pairing — "take whatever the assistant said last" — is wrong
+ * whenever the human changes the subject, and it fails loudly in practice: it
+ * paired "use TypeScript" with a commit confirmation, because the proposal it
+ * actually answered came several turns earlier. **Misleading context is worse
+ * than no context**, so unless the reply shares real vocabulary with the
+ * proposal, or is a bare approval (which by definition refers to whatever just
+ * came), the context is dropped.
+ */
+function contextIsPlausible(decisionText: string, proposalText: string, kind: DecisionKind): boolean {
+    // A bare "yes" / "commit it" can only refer to the immediately preceding turn.
+    if (kind === "approval" && decisionText.length < 60) return true;
+
+    const decisionWords = contentWords(decisionText);
+    if (decisionWords.size === 0) return false;
+    const proposalWords = contentWords(proposalText.slice(0, 1500));
+    let shared = 0;
+    for (const w of decisionWords) if (proposalWords.has(w)) shared++;
+    // Half the decision's content words must appear in what it supposedly
+    // answers, and at least two of them. A single coincidental word is how "use
+    // TypeScript, record it in the decisions log" got paired with an unrelated
+    // commit summary that happened to quote an old commit message.
+    return shared >= 2 && shared / decisionWords.size >= 0.5;
+}
+
+export function findDecisions(session: Session): DecisionCandidate[] {
+    const out: DecisionCandidate[] = [];
+    const turns = session.turns;
+
+    for (let i = 0; i < turns.length; i++) {
+        const turn = turns[i]!;
+        if (turn.role !== "human" && turn.role !== "assistant") continue;
+
+        const text = turn.text.trim();
+        if (!text || NOISE.test(text)) continue;
+
+        // Match against the opening of the turn: a decision is stated up front,
+        // and testing the whole body of a long assistant turn matches everything.
+        const head = text.slice(0, 600);
+
+        let best: { kind: DecisionKind; weight: number } | null = null;
+        for (const rule of RULES) {
+            if (rule.role !== turn.role) continue;
+            if (!rule.pattern.test(head)) continue;
+            if (!best || rule.weight > best.weight) best = { kind: rule.kind, weight: rule.weight };
+        }
+        if (!best) continue;
+
+        const isShort = text.length <= SHORT_TURN_CHARS;
+
+        // A long assistant turn that merely contains decision vocabulary is prose
+        // *about* deciding, not a decision. Scoring it low was not enough — it
+        // still dominated the log visually and buried the actual instructions.
+        // Only short assistant conclusions ("My call: #1.") qualify.
+        if (turn.role === "assistant" && text.length > SHORT_TURN_CHARS * 2) continue;
+
+        let score = best.weight;
+
+        // The structural signal: a short human turn following a proposal.
+        const proposal = turn.role === "human" ? precedingProposal(turns, i) : null;
+        if (turn.role === "human" && isShort) score += 3;
+        if (turn.role === "human" && proposal) score += 2;
+        // A long assistant turn matching a keyword is usually prose about
+        // deciding rather than a decision.
+        if (turn.role === "assistant" && !isShort) score -= 1;
+
+        const keepContext = proposal !== null && contextIsPlausible(text, proposal.text, best.kind);
+
+        out.push({
+            kind: best.kind,
+            text: collapse(text, 400),
+            context: keepContext ? collapse(proposal!.text, 260) : null,
+            score,
+            timestamp: turn.timestamp,
+            sessionId: session.id,
+            sessionTitle: session.title ?? session.agentName,
+            projectSlug: session.projectSlug,
+            turnIndex: i,
+        });
+    }
+
+    return out;
+}
+
+/**
+ * Ranks candidates against a query. Every returned item still carries its
+ * citation, so a bad match is auditable rather than merely wrong.
+ */
+/**
+ * A match in the decision's own words outranks a match only in its surroundings.
+ * Without this, asking about "typescript" ranked two commit confirmations above
+ * the turn that literally said "use TypeScript" — the context happened to
+ * mention the word, so peripheral hits beat the real answer.
+ */
+export function scoreAgainstQuery(candidate: DecisionCandidate, terms: readonly string[]): number {
+    if (terms.length === 0) return candidate.score;
+
+    const own = candidate.text.toLowerCase();
+    // Only the OPENING of the context counts. A long assistant turn mentions many
+    // things in passing — "thousands of teams" made a bare "yes" look like a
+    // decision about Microsoft Teams. A proposal states its subject up front.
+    const around = `${(candidate.context ?? "").slice(0, 300)} ${candidate.sessionTitle ?? ""}`.toLowerCase();
+
+    let ownHits = 0;
+    let aroundHits = 0;
+    for (const term of terms) {
+        if (own.includes(term)) ownHits++;
+        else if (around.includes(term)) aroundHits++;
+    }
+    if (ownHits === 0 && aroundHits === 0) return 0;
+
+    const coverage = (ownHits + aroundHits) / terms.length;
+    return (
+        candidate.score * coverage +
+        ownHits * 8 + // the decision said it
+        aroundHits * 1 + // something nearby said it
+        (ownHits === terms.length ? 10 : 0)
+    );
+}
+
+export function queryTerms(query: string): string[] {
+    return query
+        .toLowerCase()
+        .split(/[^a-z0-9.+#-]+/i)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 1);
+}
