@@ -37,7 +37,11 @@ npm run build              # or: npm run dev -- archive   (tsx, no build step)
 
 node dist/cli.js archive --dry-run    # show what would be copied, write nothing
 node dist/cli.js archive              # do it
-node dist/cli.js archive --verbose    # list every file
+
+node dist/cli.js sessions             # list archived sessions, newest first
+node dist/cli.js sessions --project devdeck --limit 10
+node dist/cli.js show 2287cc94        # print one session's conversation
+node dist/cli.js show 2287cc94 --thinking --tools --full
 ```
 
 ### `settled archive`
@@ -52,6 +56,22 @@ Copies Claude Code's on-disk material somewhere durable, because **Claude Code p
 Default destination is `%LOCALAPPDATA%\settled\archive`. Override with `--dest <dir>` or `SETTLED_ARCHIVE_DIR`. Source defaults to `~/.claude`, override with `--source` or `SETTLED_CLAUDE_DIR`.
 
 What it archives: session transcripts, subagent (sidechain) transcripts and their metadata, offloaded `tool-results/`, per-project `memory/*.md`, `sessions-index.json`, plus `history.jsonl`, `CLAUDE.md`, `settings.json`, `plans/`, `agents/`, `commands/`. It skips `file-history/` (~21 MB of edit snapshots, no decision content) unless you pass `--include-file-history`.
+
+### `settled sessions` and `settled show`
+
+Read-only browsing of the archive — no extraction, no model, no writes. This is deliberately the whole of it for now: the red team's judgement was that a read-only history browser has no way to poison anything, which is why constraint #1 is satisfied by construction.
+
+`sessions` lists each session with its local start time, short id, human/assistant turn counts, Claude Code's own generated title, and the project slug. `show <id-prefix>` prints the conversation, with `--thinking`, `--tools` and `--full` to widen it.
+
+**The finding that shapes the reader**, measured over 34,659 lines across 15 sessions:
+
+> Only about **6%** of `user` lines are the human speaking. 6,928 of 7,403 sampled `user` lines carry a `tool_result` block — tool output wearing the user role.
+
+Treating "user line" as "what the human said" would have been 94% wrong, which for a decision-extraction tool is fatal rather than untidy. A second trap sits behind it: skill loads, command expansions and system reminders are *also* injected as user text. Those are classified `meta`, kept rather than discarded, so a misclassification loses nothing permanently.
+
+Unhandled line types are reported at the end of `sessions` rather than swallowed, because an unfamiliar type is how a vendor format change announces itself. That surfacing immediately found two the census had missed — `agent-name` (which titles agent-run sessions) and `frame-link` (published artifacts, with URLs), both now captured as session metadata.
+
+One structural quirk worth knowing: **subagent transcripts carry the parent's `sessionId`**, so an id resolves to the main session plus one file per sidechain. `show` resolves to the main session and reports how many sidechains exist.
 
 ### Scheduling
 
