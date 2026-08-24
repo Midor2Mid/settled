@@ -1,0 +1,612 @@
+<title>Was This Decided?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,300;1,6..72,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+
+<style>
+  :root {
+    --paper:      #fbfbfc;
+    --surface:    #f4f5f7;
+    --ink:        #16181d;
+    --ink-soft:   #3d434e;
+    --muted:      #6a7280;
+    --rule:       #e2e4e9;
+    --rule-firm:  #c9ced7;
+    --accent:     #0d6b5b;
+    --accent-dim: #e4efec;
+    --warn:       #9c4221;
+    --warn-dim:   #f6eae5;
+
+    --f-display: "Newsreader", ui-serif, Georgia, serif;
+    --f-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --measure: 68ch;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper:      #12141a;
+      --surface:    #191c23;
+      --ink:        #e7e9ee;
+      --ink-soft:   #b9bec9;
+      --muted:      #848c9b;
+      --rule:       #262b34;
+      --rule-firm:  #39404c;
+      --accent:     #4fb8a2;
+      --accent-dim: #16302b;
+      --warn:       #d4886a;
+      --warn-dim:   #2e211b;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --paper:      #12141a;
+    --surface:    #191c23;
+    --ink:        #e7e9ee;
+    --ink-soft:   #b9bec9;
+    --muted:      #848c9b;
+    --rule:       #262b34;
+    --rule-firm:  #39404c;
+    --accent:     #4fb8a2;
+    --accent-dim: #16302b;
+    --warn:       #d4886a;
+    --warn-dim:   #2e211b;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--f-display);
+    font-size: 18px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 78ch;
+    margin: 0 auto;
+    padding: clamp(2.5rem, 6vw, 5.5rem) clamp(1.15rem, 4vw, 2rem) 5rem;
+  }
+
+  /* ---------- masthead ---------- */
+
+  .eyebrow {
+    font-family: var(--f-mono);
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 1.4rem;
+  }
+
+  h1 {
+    font-family: var(--f-display);
+    font-weight: 400;
+    font-size: clamp(2.5rem, 7vw, 4.1rem);
+    line-height: 1.02;
+    letter-spacing: -0.021em;
+    text-wrap: balance;
+    margin: 0 0 1.1rem;
+  }
+
+  h1 em {
+    font-style: italic;
+    color: var(--accent);
+  }
+
+  .standfirst {
+    font-size: clamp(1.05rem, 2.4vw, 1.28rem);
+    line-height: 1.55;
+    color: var(--ink-soft);
+    max-width: var(--measure);
+    margin: 0 0 2.4rem;
+  }
+
+  /* ---------- stat strip ---------- */
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    margin: 0 0 3.5rem;
+  }
+
+  .stat {
+    background: var(--surface);
+    padding: 0.95rem 1.05rem 1rem;
+  }
+
+  .stat dt {
+    font-family: var(--f-mono);
+    font-size: 0.63rem;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+
+  .stat dd {
+    font-family: var(--f-mono);
+    font-size: 1.32rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    margin: 0;
+    line-height: 1.1;
+  }
+
+  .stat dd span {
+    font-size: 0.78rem;
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  /* ---------- prose ---------- */
+
+  section { margin: 0 0 3.4rem; }
+
+  h2 {
+    font-family: var(--f-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--ink);
+    margin: 0 0 1.3rem;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid var(--rule-firm);
+  }
+
+  p {
+    max-width: var(--measure);
+    margin: 0 0 1.15rem;
+  }
+
+  p:last-child { margin-bottom: 0; }
+
+  .lede { font-size: 1.06rem; }
+
+  strong { font-weight: 600; }
+
+  em.q {
+    font-style: italic;
+    color: var(--ink-soft);
+  }
+
+  code {
+    font-family: var(--f-mono);
+    font-size: 0.85em;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    padding: 0.08em 0.36em;
+    border-radius: 2px;
+  }
+
+  .note {
+    border-left: 2px solid var(--accent);
+    background: var(--accent-dim);
+    padding: 1rem 1.15rem;
+    margin: 1.6rem 0;
+    max-width: var(--measure);
+  }
+
+  .note p { font-size: 0.97rem; }
+
+  /* ---------- the log ---------- */
+
+  .phase {
+    margin: 0 0 2.6rem;
+  }
+
+  .phase-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.55rem 0.9rem;
+    padding-bottom: 0.55rem;
+    margin-bottom: 0.3rem;
+    border-bottom: 1px solid var(--rule-firm);
+  }
+
+  .phase-span {
+    font-family: var(--f-mono);
+    font-size: 0.78rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+    letter-spacing: 0.02em;
+  }
+
+  .phase-name {
+    font-family: var(--f-display);
+    font-size: 1.16rem;
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  .phase-gloss {
+    font-size: 0.93rem;
+    color: var(--muted);
+    flex-basis: 100%;
+    max-width: var(--measure);
+  }
+
+  .entry {
+    display: grid;
+    grid-template-columns: 4.1rem 3.6rem 1fr;
+    gap: 0 0.85rem;
+    align-items: baseline;
+    padding: 0.62rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .entry:last-child { border-bottom: none; }
+
+  .t {
+    font-family: var(--f-mono);
+    font-size: 0.74rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    letter-spacing: -0.01em;
+  }
+
+  .k {
+    font-family: var(--f-mono);
+    font-size: 0.62rem;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .k[data-kind="no"], .k[data-kind="won't"] { color: var(--warn); }
+  .k[data-kind="did"] { color: var(--ink); }
+  .k[data-kind="said"] { color: var(--accent); }
+
+  .x {
+    font-size: 0.98rem;
+    line-height: 1.5;
+    color: var(--ink);
+  }
+
+  .entry.human .x { font-weight: 500; }
+  .entry.machine .x { color: var(--ink-soft); }
+
+  .entry.pivot {
+    background: var(--accent-dim);
+    margin: 0 -0.7rem;
+    padding: 0.62rem 0.7rem;
+  }
+
+  .entry.reject .x { color: var(--warn); }
+
+  /* ---------- footer ---------- */
+
+  .colophon {
+    margin-top: 4rem;
+    padding-top: 1.4rem;
+    border-top: 1px solid var(--rule-firm);
+    font-family: var(--f-mono);
+    font-size: 0.76rem;
+    line-height: 1.7;
+    color: var(--muted);
+    max-width: var(--measure);
+  }
+
+  .colophon strong { color: var(--ink-soft); font-weight: 500; }
+
+  @media (max-width: 40rem) {
+    body { font-size: 17px; }
+    .entry {
+      grid-template-columns: 3.5rem 1fr;
+      gap: 0 0.7rem;
+    }
+    .k { grid-column: 1; text-align: left; }
+    .t { grid-column: 1; }
+    .x { grid-column: 2; grid-row: 1 / span 2; }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .entry { transition: background-color 120ms ease; }
+  }
+</style>
+
+<div class="wrap">
+
+  <p class="eyebrow">Decision log · 24 August 2026</p>
+
+  <h1>Was this <em>decided</em>?</h1>
+
+  <p class="standfirst">
+    Forty-four decisions taken in one working day, extracted from the transcripts of the AI
+    sessions that produced them. Nobody wrote any of this down. That is the point.
+  </p>
+
+  <dl class="stats">
+    <div class="stat">
+      <dt>Human turns read</dt>
+      <dd>916</dd>
+    </div>
+    <div class="stat">
+      <dt>Candidates found</dt>
+      <dd>564</dd>
+    </div>
+    <div class="stat">
+      <dt>Known-answer eval</dt>
+      <dd>12<span>/12</span></dd>
+    </div>
+    <div class="stat">
+      <dt>Retention window</dt>
+      <dd>14<span> days</span></dd>
+    </div>
+  </dl>
+
+  <section>
+    <h2>What this is</h2>
+    <p class="lede">
+      A day spent deciding what to build, and then building it. The log below was not typed by
+      hand — it was extracted from the session transcripts afterwards, by a tool built during the
+      same day it documents.
+    </p>
+    <p>
+      Every line is <strong>literal text lifted from a transcript</strong>, never paraphrased and
+      never generated. No language model was involved in producing the log. An extractor that
+      summarised or inferred could fabricate a decision that was never taken, and nobody reading
+      it would be able to tell. Pattern matching over the actual words can be <em>wrong</em>, but
+      it cannot be <em>invented</em> — and every entry carries a citation back to the session it
+      came from, so being wrong is auditable rather than invisible.
+    </p>
+    <p>
+      It finds candidates. A human still judges them.
+    </p>
+  </section>
+
+  <section>
+    <h2>Why it had to be built first</h2>
+    <p>
+      Claude Code deletes old transcripts on a retention timer. Measured on the machine that
+      produced this log, only <strong>fourteen days</strong> of history survived — everything
+      older was already gone. So this was never a matter of mining an accumulated archive, because
+      there barely was one. It was a matter of stopping an ongoing loss.
+    </p>
+    <div class="note">
+      <p>
+        The first version of the archiver silently skipped 184 files, including 145 curated
+        <code>memory/*.md</code> notes — which turned out to be the <strong>only surviving
+        record</strong> for nineteen projects whose transcripts retention had already deleted. It
+        was caught by comparing file counts, not by any error. A check that cannot fail is not a
+        check.
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h2>The day, in four phases</h2>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="phase-span">02:22 – 03:53</span>
+        <span class="phase-name">Ideation, and five rejections</span>
+        <p class="phase-gloss">
+          Around thirty product ideas proposed and turned down. The rejections are the most
+          valuable entries here: they are the only surviving record of why the obvious options
+          were not taken.
+        </p>
+      </div>
+
+      <div class="entry human reject">
+        <span class="t">02:53</span><span class="k" data-kind="no">no</span>
+        <span class="x">I need something more useful</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">02:58</span><span class="k" data-kind="said">said</span>
+        <span class="x">It's that the same ambiguity is re-litigated every eighteen months, because the answer is sitting in a comment on a ticket closed in 2023 that nobody can find.</span>
+      </div>
+      <div class="entry human reject">
+        <span class="t">02:59</span><span class="k" data-kind="no">no</span>
+        <span class="x">Can put more creativity into it?</span>
+      </div>
+      <div class="entry human reject">
+        <span class="t">03:27</span><span class="k" data-kind="won't">won't</span>
+        <span class="x">I don't like this idea, more ideas?</span>
+      </div>
+      <div class="entry human reject">
+        <span class="t">03:38</span><span class="k" data-kind="no">no</span>
+        <span class="x">nothing here feels worth a year, want bigger scale</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">03:53</span><span class="k" data-kind="said">said</span>
+        <span class="x">My call: #1. It's the only one you'd use within an hour of it existing, the substrate is already in your hands, and the market is arriving rather than departing.</span>
+      </div>
+    </div>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="phase-span">09:17 – 10:57</span>
+        <span class="phase-name">Reframing</span>
+        <p class="phase-gloss">
+          The constraint that reset everything: tools that catch a model's mistakes are priced off
+          a defect rate that is falling. Build with the tailwind, not against it.
+        </p>
+      </div>
+
+      <div class="entry human reject">
+        <span class="t">09:17</span><span class="k" data-kind="no">no</span>
+        <span class="x">New ideas, more close with myself or developers problems</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">10:08</span><span class="k" data-kind="said">said</span>
+        <span class="x">Never ingest your employer's tickets or house-style skill. The moment it does, it's employer IP and the stall reopens.</span>
+      </div>
+      <div class="entry human reject pivot">
+        <span class="t">10:27</span><span class="k" data-kind="no">no</span>
+        <span class="x">AI now do the coding and it also resolve the conflicts already, give me better ideas</span>
+      </div>
+      <div class="entry human reject">
+        <span class="t">10:35</span><span class="k" data-kind="no">no</span>
+        <span class="x">more ideas like #2</span>
+      </div>
+      <div class="entry human reject">
+        <span class="t">10:39</span><span class="k" data-kind="no">no</span>
+        <span class="x">Maybe need some ideas closer to me, resolving my problems or more generals problems/painpoints</span>
+      </div>
+      <div class="entry human">
+        <span class="t">10:49</span><span class="k" data-kind="wants">wants</span>
+        <span class="x">I feel interesting about future issues ideas</span>
+      </div>
+      <div class="entry human reject">
+        <span class="t">10:56</span><span class="k" data-kind="no">no</span>
+        <span class="x">more ideas</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">10:57</span><span class="k" data-kind="said">said</span>
+        <span class="x">Of these, #3 is the one I'd back for you, and it's a change from what I said last round.</span>
+      </div>
+    </div>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="phase-span">11:09 – 11:30</span>
+        <span class="phase-name">Three-lens review, and the choice</span>
+        <p class="phase-gloss">
+          Every surviving candidate run past three independent reviewers — a working developer, a
+          commercial operator, and a red team told to kill everything it could. It killed eight of
+          nine, twice.
+        </p>
+      </div>
+
+      <div class="entry human pivot">
+        <span class="t">11:09</span><span class="k" data-kind="wants">wants</span>
+        <span class="x">I think #3 is quite good, I'm also thinking about building something like J.A.R.V.I.S for me… another idea like connect all the AI chat history so different AI can see history of each conversation and link them together</span>
+      </div>
+      <div class="entry human">
+        <span class="t">11:25</span><span class="k" data-kind="ok'd">ok'd</span>
+        <span class="x">yes, run it through the red team and operator</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">11:28</span><span class="k" data-kind="said">said</span>
+        <span class="x">Its verdict: the shape rhymes with Snyk, the economics rhyme with Swimm.</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">11:30</span><span class="k" data-kind="said">said</span>
+        <span class="x">Constraints are non-negotiable: never inject into a model's context, fully automatic with zero curation, and the output is the deliverable.</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">11:30</span><span class="k" data-kind="said">said</span>
+        <span class="x">My call: the red team's project, plus the operator's cheapest test, in parallel.</span>
+      </div>
+    </div>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="phase-span">11:31 – 15:37</span>
+        <span class="phase-name">Build</span>
+        <p class="phase-gloss">
+          Four hours. Two constraints recorded as permanent, then an archiver, a reader, an
+          extractor, and this page.
+        </p>
+      </div>
+
+      <div class="entry machine">
+        <span class="t">11:31</span><span class="k" data-kind="said">said</span>
+        <span class="x">Never inject into a model's context — the spine died on invisible, misattributed poisoning.</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">11:31</span><span class="k" data-kind="said">said</span>
+        <span class="x">Never Teams.</span>
+      </div>
+      <div class="entry human">
+        <span class="t">11:31</span><span class="k" data-kind="did">did</span>
+        <span class="x">set it up</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">11:38</span><span class="k" data-kind="said">said</span>
+        <span class="x">Never Teams (protected APIs, Microsoft's review board, metered billing, Copilot Memory GA).</span>
+      </div>
+      <div class="entry human pivot">
+        <span class="t">11:43</span><span class="k" data-kind="did">did</span>
+        <span class="x">use TypeScript, record it in the decisions log</span>
+      </div>
+      <div class="entry human">
+        <span class="t">11:51</span><span class="k" data-kind="did">did</span>
+        <span class="x">check the transcript formats for the four tools</span>
+      </div>
+      <div class="entry human">
+        <span class="t">12:07</span><span class="k" data-kind="did">did</span>
+        <span class="x">build the archive job</span>
+      </div>
+      <div class="entry human">
+        <span class="t">13:15</span><span class="k" data-kind="did">did</span>
+        <span class="x">register the scheduled task</span>
+      </div>
+      <div class="entry machine">
+        <span class="t">14:38</span><span class="k" data-kind="said">said</span>
+        <span class="x">And the kill criterion still stands, unmoved: publish one real decision log by week six, or stop. Nothing built today counts toward that.</span>
+      </div>
+      <div class="entry human">
+        <span class="t">14:50</span><span class="k" data-kind="did">did</span>
+        <span class="x">build the decision extraction</span>
+      </div>
+      <div class="entry human">
+        <span class="t">15:06</span><span class="k" data-kind="did">did</span>
+        <span class="x">fix the assistant prose recall hole</span>
+      </div>
+      <div class="entry human">
+        <span class="t">15:15</span><span class="k" data-kind="did">did</span>
+        <span class="x">fix the rejection detection</span>
+      </div>
+      <div class="entry human pivot">
+        <span class="t">15:37</span><span class="k" data-kind="did">did</span>
+        <span class="x">publish the decision log</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What it cannot see</h2>
+    <p>
+      A knowledge tool that is quietly incomplete is worse than none, so here is the boundary.
+    </p>
+    <p>
+      <strong>Recall is unmeasurable.</strong> Twelve decisions known to have been taken in this
+      session were used as a regression check, and all twelve now rank first for the query someone
+      would plausibly type. But there is no way to know what the extractor never found at all.
+      The number proves it does not miss the things being watched for; it proves nothing about the
+      rest.
+    </p>
+    <p>
+      <strong>It has false positives, including on this page.</strong> One entry was excluded by
+      hand before publishing: a set of design instructions loaded into the session was classified
+      as a human rejection at 15:38. It reads like an instruction because it is one — just not
+      from a person. Deterministic extraction makes that mistake visible in one line of output,
+      which is the entire argument for it.
+    </p>
+    <p>
+      <strong>Anything older than the retention window is gone permanently</strong>, along with
+      anything that ran server-side rather than on disk. This log begins on the day the archiving
+      started, and no earlier.
+    </p>
+  </section>
+
+  <p class="colophon">
+    <strong>Method.</strong> Transcripts copied hourly out of Claude Code's retention window into
+    a durable local archive — 1,062 files, 472&nbsp;MB at time of writing. Parsed into typed turns;
+    only about 6% of lines bearing the user role are a human speaking, the rest being tool output
+    wearing the same label. Decision candidates matched deterministically across seven kinds, with
+    rejections and defects ranked highest, because they are the only record of why an
+    obvious-looking option was not taken.
+    <br><br>
+    <strong>Scope.</strong> Deliberately limited to one project. The same corpus contains client
+    work, which is not published here and never will be.
+    <br><br>
+    <strong>Built and published</strong> 24 August 2026, in the day it documents.
+  </p>
+
+</div>

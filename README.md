@@ -6,11 +6,11 @@ See `PRODUCT.md` for the problem and target user, and **`CONSTRAINTS.md` before 
 
 ## Status
 
-**Stage:** Idea → MVP
+**Stage:** MVP — **week-6 gate met**
 
 | | |
 |---|---|
-| **Kill criterion** | One real decision log published publicly **by week 6**. If that does not happen, this is the eleventh folder and it stops. |
+| **Kill criterion** | ✅ **Met 2026-08-24** — [Was This Decided?](https://claude.ai/code/artifact/1bcf9201-648f-4346-9422-517c13ba2ff3), published the same day it documents. Tool output, not hand-written; scoped to this project only. |
 | **Sources, in order of permission already held** | Claude Code transcripts → Jira comments → git history. **Never Teams.** |
 | **Commercial expectation** | None. Two independent reviews concluded this is an excellent personal tool and not a business. Building it is justified; selling it is the documented failure mode. |
 
