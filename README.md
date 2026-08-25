@@ -139,6 +139,33 @@ Two things had to be right before any of that worked, and both were invisible:
 
 And commit bodies are hard-wrapped at ~72 characters while chat prose is not, so line-based segmenting sliced sentences mid-clause into fragments like *"a Go repository returns structure instead of"*. Bodies are unwrapped into paragraphs first; bullet lines are left alone, because there the break *is* the boundary.
 
+### `settled doctor`
+
+The archiver is the only component whose failure is unrecoverable — everything else can be rebuilt from the corpus, but a transcript missed while retention deletes it is gone. On 2026-08-25 that stopped being hypothetical: asked what happened to a product deleted in June, the tool correctly returned nothing, because the transcripts were pruned before archiving existed.
+
+```
+settled doctor            # exits 1 if unhealthy, 0 if not
+scripts\install-task.cmd   # registers it daily at 09:00, alongside the hourly archive
+```
+
+Seven checks, each with a failure mode that has happened or plausibly will:
+
+| check | what it catches |
+|---|---|
+| archive exists | nothing was ever archived here |
+| source reachable | Claude Code moved its directory and the archiver keeps "succeeding" while copying nothing |
+| ran recently | the scheduled task is disabled, deleted, or silently not firing |
+| last run clean | it fired and failed — worse than not firing, because the log looks busy |
+| coverage | transcripts in the source that are not in the archive |
+| retention window | the canary: deletion outpacing the schedule |
+| cadence | a long outage hidden behind one recent run |
+
+**It is built to be able to say no.** A monitor that always returns green converts an unknown into false reassurance, and this repo has been caught by that shape three times — `npm test` reporting "pass 0", the archiver skipping 184 files, an XML patcher reporting "already correct" after decoding garbage. So nine tests drive every check to red deliberately, and the healthy path is only one of them.
+
+**A failure leaves something behind.** A health check whose only output is a log you never open is worth what you paid for it, so an unhealthy run appends to `%LOCALAPPDATA%\settled\ARCHIVER-UNHEALTHY.txt` — appends, never overwrites, because the history of failures is the signal and one bad night should still be visible a week later. Verified by driving the real scheduled path to failure and back.
+
+**It repairs nothing, deliberately.** A health check that fixes things hides how often the problem occurs, and the frequency is what you actually need to know.
+
 ### Publishing the log
 
 The published page's entries are generated, not hand-copied:

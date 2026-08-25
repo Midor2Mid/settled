@@ -5,6 +5,7 @@ import { resolveSourceRoots } from "./sources.js";
 import { listTranscriptFiles, readSession, type Session, type TurnRole } from "./reader.js";
 import { findDecisions, queryTerms, scoreAgainstQuery, type DecisionCandidate } from "./decisions.js";
 import { findGitDecisions } from "./git.js";
+import { checkHealth, type Status } from "./health.js";
 
 const USAGE = `settled — answers "was this decided, and where?"
 
@@ -14,6 +15,7 @@ Usage:
   settled show <id-prefix> [opts]  Print one session's conversation
   settled ask "<question>"         Was this decided, and where?
   settled decisions [options]      Every decision candidate, newest first
+  settled doctor [options]         Is the archiver healthy? Exits non-zero if not
 
 Common options:
   --archive <dir>   Archive location (default: %LOCALAPPDATA%\\settled\\archive,
@@ -482,6 +484,30 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     return 0;
 }
 
+const MARK: Record<Status, string> = { ok: "ok  ", warn: "WARN", fail: "FAIL" };
+
+async function cmdDoctor(argv: readonly string[]): Promise<number> {
+    const archiveDir = resolveArchiveDir(flagValue(argv, "--archive"));
+    const sourceDir = flagValue(argv, "--source");
+
+    const report = await checkHealth(archiveDir, sourceDir);
+    for (const c of report.checks) console.log(`  ${MARK[c.status]}  ${c.name.padEnd(18)} ${c.detail}`);
+    console.log("");
+
+    // Exit codes exist so this can be scheduled and its silence trusted. A health
+    // check that always exits 0 is the thing this project keeps finding.
+    if (report.worst === "fail") {
+        console.log("UNHEALTHY — the archive is the only copy of anything retention has already deleted.");
+        return 1;
+    }
+    if (report.worst === "warn") {
+        console.log("Healthy, with warnings.");
+        return 0;
+    }
+    console.log("Healthy.");
+    return 0;
+}
+
 async function main(): Promise<number> {
     const argv = process.argv.slice(2);
     if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
@@ -500,6 +526,8 @@ async function main(): Promise<number> {
             return cmdAsk(argv.slice(1));
         case "decisions":
             return cmdDecisions(argv.slice(1));
+        case "doctor":
+            return cmdDoctor(argv.slice(1));
         default:
             console.error(`Unknown command: ${command}\n`);
             console.log(USAGE);

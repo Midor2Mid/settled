@@ -50,6 +50,17 @@ if errorlevel 1 (
 )
 del "%XML%" 2>nul
 
+REM Step 3: the health check. Daily rather than hourly - the archiver's own log
+REM is the fast signal; this is the one that notices the archiver stopped.
+set "DTASK=settled-doctor"
+set "DVBS=%~dp0doctor-hidden.vbs"
+schtasks /Create /TN "%DTASK%" /SC DAILY /ST 09:00 /RL LIMITED /F /TR "wscript.exe //nologo \"%DVBS%\"" >nul
+if errorlevel 1 (
+    echo WARNING: could not register "%DTASK%".
+) else (
+    echo Registered "%DTASK%" — daily at 09:00.
+)
+
 echo.
 echo Registered "%TASK%" — hourly.
 echo   Last run output: %%LOCALAPPDATA%%\settled\archive-last-run.log
