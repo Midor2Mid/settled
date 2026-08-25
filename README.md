@@ -55,7 +55,7 @@ Copies Claude Code's on-disk material somewhere durable, because **Claude Code p
 
 Default destination is `%LOCALAPPDATA%\settled\archive`. Override with `--dest <dir>` or `SETTLED_ARCHIVE_DIR`. Source defaults to `~/.claude`, override with `--source` or `SETTLED_CLAUDE_DIR`.
 
-What it archives: session transcripts, subagent (sidechain) transcripts and their metadata, offloaded `tool-results/`, per-project `memory/*.md`, `sessions-index.json`, plus `history.jsonl`, `CLAUDE.md`, `settings.json`, `plans/`, `agents/`, `commands/`. It skips `file-history/` (~21 MB of edit snapshots, no decision content) unless you pass `--include-file-history`.
+What it archives: session transcripts, subagent (sidechain) transcripts and their metadata, offloaded `tool-results/`, per-project `memory/*.md`, `sessions-index.json`, plus `history.jsonl`, `CLAUDE.md`, `settings.json`, `plans/`, `agents/`, `commands/`. It skips `file-history/` — tens of MB of editor snapshots with no decision content in them — unless you pass `--include-file-history`.
 
 ### `settled sessions` and `settled show`
 
@@ -130,7 +130,7 @@ Why it belongs next to transcripts: a commit message is the one decision record 
 | `deliberately` | 38 |
 | `my call` / `verdict` | **8** — the chat vocabulary |
 
-Reusing the chat conclusion patterns found 40 conclusions in 1,147 commits. That looked like commit bodies being thin; it was the wrong vocabulary. With commit-specific patterns it finds 856, and the most valuable ones are the choices that *name what they beat* — "covered by a new test **rather than** by editing the guard".
+Reusing the chat conclusion patterns found 40 conclusions in 1,147 commits (measured 2026-08-25; the corpus has grown since, which is why this figure is dated rather than refreshed — 856 was counted against those same 1,147). That looked like commit bodies being thin; it was the wrong vocabulary. With commit-specific patterns it finds 856, and the most valuable ones are the choices that *name what they beat* — "covered by a new test **rather than** by editing the guard".
 
 Two things had to be right before any of that worked, and both were invisible:
 
