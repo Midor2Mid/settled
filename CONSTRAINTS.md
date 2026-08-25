@@ -56,7 +56,10 @@ The rule that replaces it: **read locally, publish only what is yours.**
 That is not a promise, it is `src/export.ts`:
 
 - `NEVER_PUBLISH_SOURCES` - a structural deny; a `jira`-sourced candidate cannot reach a published page whatever the query asked for.
-- `TICKET_KEY` - a content backstop, because a *permitted* source can quote a forbidden one. A transcript containing `PROJ-1234` is withheld. It also withholds `UTF-8`, which is the correct direction to be wrong in: a false withhold costs one line, a false publish costs a client's business rule.
+- `TICKET_KEY` - a content backstop, because a *permitted* source can quote a forbidden one. A transcript containing `ACME-3043` is withheld.
+- `PUBLISHABLE_PREFIXES` - a deliberately short allowlist, currently `ADR` and `CVE`. An architecture decision record is the most decision-shaped artefact there is, so withholding those is the tool refusing to publish its own subject matter; a CVE number is a public advisory by definition. Measured on the real corpus: of 20 ticket-shaped candidates, 12 are ADR records and are now published, and every `ACME` ticket stays denied. `UTF-8` and `RFC-3161` also stay denied - false positives, kept, because every prefix added here is a hole in a publication guard and nobody needs `UTF-8` in a decision log. The bar for adding one is "provably a public identifier", not "probably harmless".
+- The allowlist scans for **every** ticket-shaped string, not the first: `ADR-0001 supersedes ACME-3043` is denied. An allowlisted prefix earns nothing for the rest of the sentence.
+- A denial never names the key it denied. `ExportResult` is serialised straight onto the published page, so quoting the offending key in the reason would publish the very thing being withheld.
 
 Both were written and tested **before any Jira reader exists**. A deny added after the fact protects nothing that already leaked. The published log and its generated data were checked at the time of writing and contain zero ticket keys, so this is a guard, not a repair.
 

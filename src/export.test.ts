@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildExport, checkSanity, toHour, EXCLUDE, WITHHOLD_KINDS, NEVER_PUBLISH_SOURCES, TICKET_KEY } from "./export.js";
+import { buildExport, checkSanity, toHour, EXCLUDE, WITHHOLD_KINDS, NEVER_PUBLISH_SOURCES, TICKET_KEY, PUBLISHABLE_PREFIXES, forbiddenTicketKeys } from "./export.js";
 import type { DecisionCandidate } from "./decisions.js";
 
 /**
@@ -113,6 +113,43 @@ test("the ticket-key backstop errs toward withholding", () => {
     assert.ok(TICKET_KEY.test("PROJ-1234"), "must catch a real key");
     assert.ok(TICKET_KEY.test("UTF-8 encoding"), "documented false positive, kept deliberately");
     assert.ok(!TICKET_KEY.test("no key here at all"), "must not deny ordinary prose");
+});
+
+test("allowlisted public identifiers are published, not withheld", () => {
+    // An architecture decision record is the most decision-shaped artefact there
+    // is. Withholding those is the tool refusing to publish its own subject.
+    const out = buildExport([
+        candidate({ text: "ADR-0001 settles the storage format" }),
+        candidate({ text: "patched for CVE-2024 before release" }),
+    ], 100);
+    assert.equal(out.entries.length, 2);
+    assert.equal(out.denied.length, 0);
+});
+
+test("an allowlisted prefix earns nothing for the rest of the sentence", () => {
+    // The one that makes the allowlist safe: scanning for ALL matches, not one.
+    const out = buildExport([candidate({ text: "ADR-0001 supersedes ACME-3043" })], 100);
+    assert.equal(out.entries.length, 0);
+    assert.equal(out.denied.length, 1);
+    assert.deepEqual(forbiddenTicketKeys("ADR-0001 supersedes ACME-3043"), ["ACME-3043"]);
+});
+
+test("a denial never names the key it denied", () => {
+    // ExportResult is serialised straight onto the published page, so putting the
+    // offending key in the reason would publish the very thing being withheld.
+    const out = buildExport([candidate({ text: "ACME-3043 sets the invoice rule" })], 100);
+    assert.ok(!JSON.stringify(out).includes("ACME"), "the key must not survive anywhere in the output");
+});
+
+test("UTF and RFC stay denied — the allowlist is short on purpose", () => {
+    // False positives, kept. Every prefix added is a hole in a publication guard,
+    // and nobody needs UTF-8 in a decision log.
+    assert.equal(forbiddenTicketKeys("UTF-8 encoding").length, 1);
+    assert.equal(forbiddenTicketKeys("RFC-3161 timestamps").length, 1);
+});
+
+test("the allowlist is what the docs claim", () => {
+    assert.deepEqual([...PUBLISHABLE_PREFIXES], ["ADR", "CVE"]);
 });
 
 test("the deny list is what the docs claim", () => {

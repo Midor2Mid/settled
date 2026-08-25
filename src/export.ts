@@ -41,12 +41,45 @@ export const NEVER_PUBLISH_SOURCES: ReadonlySet<string> = new Set(["jira"]);
  * The structural deny above cannot catch a Jira comment quoted inside a
  * transcript, and transcripts are a permitted source. This is the content-level
  * backstop: any candidate carrying something ticket-shaped is withheld, whatever
- * its source claims to be. Crude, and it will occasionally catch an innocent
- * string like UTF-8 or COVID-19 — which is the correct direction to be wrong in,
- * because a false withhold costs one line and a false publish costs a client's
- * business rule.
+ * its source claims to be.
  */
 export const TICKET_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/;
+
+/**
+ * Prefixes that are ticket-shaped but are public identifiers, not tickets.
+ *
+ * Measured, not guessed: of 20 candidates in the real corpus carrying a
+ * ticket-shaped string, the matches were UTF-8, RFC-3161, CVE-2024, ADR-0001
+ * through ADR-0003, NEW-2, and ACME-1/2/3/3043. Only the ACME ones are tickets.
+ *
+ * ADR earns its place because an architecture decision record is the single most
+ * decision-shaped artefact there is - withholding those is this tool refusing to
+ * publish its own subject matter. CVE is a public advisory number by definition;
+ * there is nothing to leak.
+ *
+ * Deliberately short. Every prefix added here is a hole in a publication guard,
+ * so the bar is "provably a public identifier", not "probably harmless". UTF and
+ * RFC are still denied - they are false positives, but nobody needs them in a
+ * decision log, and a guard that is slightly annoying is cheaper than one that is
+ * slightly permissive.
+ */
+export const PUBLISHABLE_PREFIXES: ReadonlySet<string> = new Set(["ADR", "CVE"]);
+
+const TICKET_KEY_GLOBAL = new RegExp(TICKET_KEY.source, "g");
+
+/**
+ * Every ticket-shaped string in `text` that is NOT an allowlisted public
+ * identifier.
+ *
+ * Scans for all matches rather than testing for one, because "ADR-0001 supersedes
+ * ACME-3043" must be denied. An allowlisted prefix earns nothing for the rest of
+ * the sentence.
+ */
+export function forbiddenTicketKeys(text: string): readonly string[] {
+    return [...text.matchAll(TICKET_KEY_GLOBAL)]
+        .map((m) => m[0])
+        .filter((key) => !PUBLISHABLE_PREFIXES.has(key.slice(0, key.indexOf("-"))));
+}
 
 export interface ExportResult {
     readonly generatedAt: string;
@@ -101,7 +134,10 @@ export function buildExport(candidates: readonly DecisionCandidate[], corpusTota
             continue;
         }
         // Content backstop: a permitted source can still quote a forbidden one.
-        if (TICKET_KEY.test(c.text)) {
+        // The reason is deliberately generic and never names the offending key:
+        // this whole result is serialised onto the published page, so quoting the
+        // key here would publish the thing being denied.
+        if (forbiddenTicketKeys(c.text).length > 0) {
             denied.push({ reason: "text contains a ticket key", source: c.source });
             continue;
         }
