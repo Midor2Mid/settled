@@ -139,6 +139,28 @@ Two things had to be right before any of that worked, and both were invisible:
 
 And commit bodies are hard-wrapped at ~72 characters while chat prose is not, so line-based segmenting sliced sentences mid-clause into fragments like *"a Go repository returns structure instead of"*. Bodies are unwrapped into paragraphs first; bullet lines are left alone, because there the break *is* the boundary.
 
+### Publishing the log
+
+The published page's entries are generated, not hand-copied:
+
+```
+npm run build
+node scripts/export-decision-log.mjs <site>/src/data/decision-log.json [--force]
+```
+
+Entries, timestamps and counts come from the tool. Phase names and glosses stay hand-written in the page, because deciding what a day *meant* is not a tool's job.
+
+**Why it is generated at all.** The page was hand-transcribed for two days, and its rejection count drifted out of step with the tool. Noticing that drift is what exposed a real extractor bug — so the hand-copying was not harmless, it was a silent divergence between what was published and what was true.
+
+**Publishing rules live in `src/export.ts`, not in the extractor.** Finding candidates and deciding what a public page shows are different questions with different owners; separate modules mean neither can quietly change the other. Three rules: rejections are counted and never quoted; known false positives are excluded by *text prefix* rather than timestamp so an exclusion survives re-extraction, each carrying a written reason; hours, not minutes.
+
+**It refuses to publish an implausible export.** A generator that writes whatever it is handed can blank a live page in silence — the same shape as a test reporting "pass 0, fail 0" and being read as green. Two floors, both deliberately crude:
+
+- **zero entries** — never legitimate, and it would blank the page
+- **a collapse** — more than half the previous entries vanishing means a filter changed or a source broke, not that a day's work was undone
+
+Both refuse, exit non-zero, and leave the previously published data untouched. `--force` exists for when the drop is intended, and says so loudly.
+
 ### Scheduling
 
 It is worth nothing if it only runs when remembered. Registered hourly as `settled-archive`:
