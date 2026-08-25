@@ -36,17 +36,33 @@ The access reality, which is worse than it looks:
 - Every permissionless escape closes. Delegated own-chats consent is off by default in enterprise tenants. Custom-app upload is usually disabled. Reading the local Teams client cache is undocumented Chromium storage *and* precisely what an employer's DLP exists to catch — that is not a stall, that is an incident.
 - **M365 Copilot Memory went GA in January 2026**, and Teams now shows a proactive "want me to catch you up?" prompt when you join late. The stated pain is a shipped, bundled feature.
 
-~~Jira is the human-stream source that satisfies this constraint.~~ **Corrected 2026-08-25, and the correction is the more useful rule.**
+~~Jira is the human-stream source that satisfies this constraint.~~ ~~Jira is blocked, not deferred.~~ **Revised twice on 2026-08-25. The second revision is the one that holds, and both wrong versions are left standing because the shape of the error is the lesson.**
 
-This constraint is about **access** — whether a source can be read without a stranger's permission. Jira passes that test: the token is held, an Atlassian MCP connection exists, and `functional-precedent` already mines closed tickets. It fails a *different* test, recorded the same day this project started:
+This constraint is about **access** - whether a source can be read without a stranger's permission. Jira passes that test: the token is held, an Atlassian MCP connection exists, and `functional-precedent` already mines closed tickets.
 
-> Never ingest your employer's tickets or house-style skill. The moment it does, it's employer IP and the stall reopens.
+The morning's correction then blocked it anyway, on the grounds that reading employer tickets makes this product carry employer IP. That reasoning was checked against the machine it runs on, and the premise turned out to be false:
 
-**Holding a token is permission to read. It is not permission to build a product on.** The only Jira reachable here is the employer's, so ingesting it makes this product carry employer IP — a licensing question, which no amount of held credentials answers.
+- **14 employer project folders are already in the local archive.** The archiver takes everything under `~/.claude`, and always has.
+- **329 archived transcripts contain `mcp__atlassian` tool calls.** Jira content arrived here months before this product existed.
+- **6 archived files are literally Jira query results.**
+- **`functional-precedent` (skill) and `functional-analyst` (agent) exist to mine closed employer tickets**, and are accepted practice on this team.
 
-So Jira is **blocked, not deferred**, and git history takes its place in the order. It unblocks only if a Jira exists that is not the employer's.
+So the block would not have prevented a single byte of employer data from reaching this machine. It would only have stopped the tool from *reading what is already sitting in its own archive* - a rule with all of the cost and none of the effect.
 
-Keep the two questions distinct for every future source: *can I reach it* and *may I build on it* have different answers, and only the first is about permissions. This constraint conflated them for a day. The contradiction was caught by running `settled ask "jira employer tickets"` over this project's own transcripts — the product working on itself, before any code was written against the wrong source.
+**The real line is publication, not ingestion.** Reading your employer's tickets on your employer's machine to answer your own question is what the tickets are for. Publishing a business rule decided in a client's Jira comment onto a personal website is a different act entirely, and it is the one that was always the risk. Conflating them produced a rule that felt strict while protecting nothing.
+
+The rule that replaces it: **read locally, publish only what is yours.**
+
+That is not a promise, it is `src/export.ts`:
+
+- `NEVER_PUBLISH_SOURCES` - a structural deny; a `jira`-sourced candidate cannot reach a published page whatever the query asked for.
+- `TICKET_KEY` - a content backstop, because a *permitted* source can quote a forbidden one. A transcript containing `PROJ-1234` is withheld. It also withholds `UTF-8`, which is the correct direction to be wrong in: a false withhold costs one line, a false publish costs a client's business rule.
+
+Both were written and tested **before any Jira reader exists**. A deny added after the fact protects nothing that already leaked. The published log and its generated data were checked at the time of writing and contain zero ticket keys, so this is a guard, not a repair.
+
+Keep the two questions distinct for every future source: *can I reach it*, *may I build on it*, and now a third that the first two kept hiding - *may I publish it*. Access, licence, and distribution have three different answers, and this constraint has now confused each pair in turn within a single day.
+
+Both corrections were found the same way: by running `settled ask` over this project's own transcripts. The product's only proven user is the product.
 
 ## 4. The output is the deliverable, not the tool
 

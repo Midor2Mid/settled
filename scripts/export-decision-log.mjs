@@ -79,4 +79,11 @@ console.log(`wrote ${out}`);
 console.log(`  entries   ${data.entries.length}${previousEntryCount === null ? "" : ` (was ${previousEntryCount})`}`);
 console.log(`  withheld  ${data.withheld.length}`);
 console.log(`  excluded  ${data.excluded.length}`);
+// Denials are printed, never silent. The ticket-key backstop is deliberately
+// crude and will sometimes withhold an innocent line; if that count drifts
+// upward unnoticed, the log quietly loses content for no reason.
+console.log(`  denied    ${data.denied.length}`);
+for (const d of data.denied) {
+    console.log(`              ${d.source}: ${d.reason}`);
+}
 console.log(`  corpus    ${data.stats.corpusCandidates}`);

@@ -33,7 +33,7 @@ Ordered by what it costs to learn.
 ## Scope
 
 - **Platform:** CLI first. A query, an answer, a citation.
-- **Sources, strictly in order of permission already held:** Claude Code transcripts → git history. **Never Teams**, and **Jira blocked** — holding the token is permission to read, not to build on, and the only Jira here is the employer's. See `CONSTRAINTS.md` #3. (Codex, Gemini and Antigravity readers were cut after measurement showed they hold essentially no data — see the `ROADMAP.md` decisions log.)
+- **Sources, strictly in order of permission already held:** Claude Code transcripts → git history. **Never Teams** (permanently - see `CONSTRAINTS.md` #3). Jira is readable but **never publishable**: the deny lives in `src/export.ts` and was written before any Jira reader, because access, licence and distribution are three questions and only the last one was ever the risk. Read locally, publish only what is yours. (Codex, Gemini and Antigravity readers were cut after measurement showed they hold essentially no data — see the `ROADMAP.md` decisions log.)
 - **Tech stack:** **TypeScript** (Node, distributed via `npm`/`npx`). Decided 2026-08-24 — see the `ROADMAP.md` decisions log. Chosen for distribution reach over home-language velocity, because constraint #4 makes distribution the point.
 - **MVP:** see `ROADMAP.md`.
 

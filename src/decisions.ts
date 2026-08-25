@@ -21,8 +21,15 @@ import type { Session, Turn } from "./reader.js";
 export type DecisionKind = "directive" | "constraint" | "approval" | "preference" | "recorded" | "rejection" | "defect";
 
 export interface DecisionCandidate {
-    /** Where this came from. Citations differ per source, so readers must know. */
-    readonly source: "transcript" | "git";
+    /**
+     * Where this came from. Citations differ per source, so readers must know.
+     *
+     * `jira` is declared before any Jira reader exists, so the publication deny in
+     * export.ts can be written and tested first. Unblocked 2026-08-25: local
+     * ingestion was never the risk, publication is — and Jira content is already
+     * in the archive incidentally, via MCP tool results in 329 transcripts.
+     */
+    readonly source: "transcript" | "git" | "jira";
     readonly kind: DecisionKind;
     /** The literal text that constitutes the decision. Never paraphrased. */
     readonly text: string;

@@ -21,6 +21,33 @@ export interface PublishedEntry {
     readonly cite?: string;
 }
 
+/**
+ * Sources that must NEVER reach a published page, whatever the query asked for.
+ *
+ * Jira is readable locally — the token is held, and 329 archived transcripts
+ * already contain Atlassian MCP calls — but a business rule decided in a Jira
+ * comment is a *client's* rule, not the author's. Scoping the export to one
+ * project happens to exclude it today; that is a coincidence of the query, not a
+ * guarantee. This is the guarantee.
+ *
+ * Written before Jira exists as a source, deliberately. A deny added after the
+ * fact protects nothing that already leaked.
+ */
+export const NEVER_PUBLISH_SOURCES: ReadonlySet<string> = new Set(["jira"]);
+
+/**
+ * Ticket-key shaped text, e.g. PROJ-1234.
+ *
+ * The structural deny above cannot catch a Jira comment quoted inside a
+ * transcript, and transcripts are a permitted source. This is the content-level
+ * backstop: any candidate carrying something ticket-shaped is withheld, whatever
+ * its source claims to be. Crude, and it will occasionally catch an innocent
+ * string like UTF-8 or COVID-19 — which is the correct direction to be wrong in,
+ * because a false withhold costs one line and a false publish costs a client's
+ * business rule.
+ */
+export const TICKET_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/;
+
 export interface ExportResult {
     readonly generatedAt: string;
     readonly stats: {
@@ -32,6 +59,8 @@ export interface ExportResult {
     readonly entries: readonly PublishedEntry[];
     readonly withheld: readonly { iso: string; hour: string }[];
     readonly excluded: readonly { text: string; why: string }[];
+    /** Withheld because they came from, or quote, a source that must not be published. */
+    readonly denied: readonly { reason: string; source: string }[];
 }
 
 /**
@@ -61,9 +90,21 @@ export function buildExport(candidates: readonly DecisionCandidate[], corpusTota
     const entries: PublishedEntry[] = [];
     const withheld: { iso: string; hour: string }[] = [];
     const excluded: { text: string; why: string }[] = [];
+    const denied: { reason: string; source: string }[] = [];
 
     for (const c of candidates) {
         if (!c.timestamp) continue;
+
+        // Structural deny first: never publish these sources at all.
+        if (NEVER_PUBLISH_SOURCES.has(c.source)) {
+            denied.push({ reason: "source is never published", source: c.source });
+            continue;
+        }
+        // Content backstop: a permitted source can still quote a forbidden one.
+        if (TICKET_KEY.test(c.text)) {
+            denied.push({ reason: "text contains a ticket key", source: c.source });
+            continue;
+        }
         const hit = EXCLUDE.find((e) => c.text.startsWith(e.startsWith));
         if (hit) {
             excluded.push({ text: c.text.slice(0, 80), why: hit.why });
@@ -93,6 +134,7 @@ export function buildExport(candidates: readonly DecisionCandidate[], corpusTota
         entries,
         withheld,
         excluded,
+        denied,
     };
 }
 

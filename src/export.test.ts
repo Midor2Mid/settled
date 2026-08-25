@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildExport, checkSanity, toHour, EXCLUDE, WITHHOLD_KINDS } from "./export.js";
+import { buildExport, checkSanity, toHour, EXCLUDE, WITHHOLD_KINDS, NEVER_PUBLISH_SOURCES, TICKET_KEY } from "./export.js";
 import type { DecisionCandidate } from "./decisions.js";
 
 /**
@@ -88,6 +88,37 @@ test("the rendered hour carries no minutes", () => {
     const out = buildExport([candidate({ timestamp: "2026-08-24T15:38:11+07:00" })], 1);
     assert.equal(out.entries[0]?.hour, "15h");
     assert.ok(!out.entries[0]!.hour.includes(":"), "the rendered field must never carry minutes");
+});
+
+test("a denied source never reaches the published entries", () => {
+    // Written before Jira exists as a source. A deny added after the fact
+    // protects nothing that already leaked.
+    const out = buildExport([candidate(), candidate({ source: "jira", text: "the retry cap is three" })], 100);
+    assert.equal(out.entries.length, 1);
+    assert.equal(out.denied.length, 1);
+    assert.ok(!JSON.stringify(out.entries).includes("retry cap"), "denied text must not appear anywhere in the output");
+});
+
+test("a permitted source quoting a ticket key is still denied", () => {
+    // The structural deny cannot catch a Jira comment quoted inside a transcript,
+    // and transcripts are permitted. This is the backstop.
+    const out = buildExport([candidate({ source: "transcript", text: "PROJ-1234 says invoices round half-up" })], 100);
+    assert.equal(out.entries.length, 0);
+    assert.equal(out.denied[0]?.reason, "text contains a ticket key");
+});
+
+test("the ticket-key backstop errs toward withholding", () => {
+    // It will catch innocent strings like UTF-8. That is the correct direction:
+    // a false withhold costs one line, a false publish costs a client's rule.
+    assert.ok(TICKET_KEY.test("PROJ-1234"), "must catch a real key");
+    assert.ok(TICKET_KEY.test("UTF-8 encoding"), "documented false positive, kept deliberately");
+    assert.ok(!TICKET_KEY.test("no key here at all"), "must not deny ordinary prose");
+});
+
+test("the deny list is what the docs claim", () => {
+    // If this set grows, CONSTRAINTS.md #3 becomes wrong, so the two are pinned
+    // to each other.
+    assert.deepEqual([...NEVER_PUBLISH_SOURCES], ["jira"]);
 });
 
 test("an empty export is refused rather than published", () => {
