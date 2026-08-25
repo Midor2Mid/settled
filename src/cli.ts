@@ -47,6 +47,7 @@ ask / decisions options:
   --kind <k>        Only directive | constraint | approval | preference | recorded.
   --context         Show what each decision was a reply to.
   --markdown        Emit a citable Markdown log instead of terminal output.
+  --json            Emit the candidates as JSON, for generating a page from.
 
 Extraction is deterministic and citation-first: every line is literal text from
 a transcript, so it can be wrong but never invented. It finds candidates; you
@@ -434,6 +435,7 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     const limit = limitRaw === undefined ? 40 : Number.parseInt(limitRaw, 10);
     const withContext = argv.includes("--context");
     const markdown = argv.includes("--markdown");
+    const asJson = argv.includes("--json");
     const sources = { transcripts: !argv.includes("--git-only"), git: !argv.includes("--no-git") };
 
     let all = await collectDecisions(archiveDir, project, sources);
@@ -446,6 +448,26 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     }
     all.sort((a, b) => Date.parse(b.timestamp ?? "0") - Date.parse(a.timestamp ?? "0"));
     const shown = limit === 0 ? all : all.slice(0, limit);
+
+    if (asJson) {
+        // Machine-readable, so a published page can be generated rather than
+        // hand-transcribed. Hand-copying is how the page's rejection count drifted
+        // out of step with the tool and hid a real bug for a day.
+        console.log(
+            JSON.stringify(
+                {
+                    generatedAt: new Date().toISOString(),
+                    query: { project: project ?? null, kind: kind ?? null, sources },
+                    counts: Object.fromEntries([...new Map(all.map((c) => [c.kind, all.filter((x) => x.kind === c.kind).length]))]),
+                    total: all.length,
+                    candidates: shown,
+                },
+                null,
+                2,
+            ),
+        );
+        return 0;
+    }
 
     if (markdown) {
         printMarkdown(shown, `Decision log${project ? ` — ${project}` : ""}`);
