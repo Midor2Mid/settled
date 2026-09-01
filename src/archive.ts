@@ -89,7 +89,15 @@ async function needsCopy(src: SourceFile, destPath: string): Promise<CopyReason 
  */
 const OVERLAP_WINDOW = 64 * 1024;
 
-async function tryAppendTail(src: string, dest: string, destSize: number): Promise<boolean> {
+/**
+ * Whether the archived copy is a verified prefix of the source, so only the
+ * tail needs writing. Split out from the append itself so the dry-run can ask
+ * the same question without writing: a prediction computed by different
+ * reasoning than the copy is a prediction that drifts, and this one drifted
+ * high: measured 2026-09-02, two grown transcripts whose copy wrote 132 KB were
+ * predicted at 1,541 KB, the sum of both whole files.
+ */
+async function appendableFrom(src: string, dest: string, destSize: number): Promise<boolean> {
     if (destSize === 0) return false;
     const window = Math.min(OVERLAP_WINDOW, destSize);
     const start = destSize - window;
@@ -104,16 +112,37 @@ async function tryAppendTail(src: string, dest: string, destSize: number): Promi
         const b = Buffer.alloc(window);
         await srcHandle.read(a, 0, window, start);
         await destHandle.read(b, 0, window, start);
-        if (!a.equals(b)) return false;
-
-        const tail = await srcHandle.readFile();
-        await fs.appendFile(dest, tail.subarray(destSize));
-        return true;
+        return a.equals(b);
     } catch {
         return false;
     } finally {
         await srcHandle?.close().catch(() => {});
         await destHandle?.close().catch(() => {});
+    }
+}
+
+/** Bytes a copy of this file will actually write, without writing them. */
+async function bytesToWrite(src: SourceFile, destPath: string, reason: CopyReason): Promise<number> {
+    if (reason !== "grown") return src.sizeBytes;
+    const destSize = (await fs.stat(destPath).catch(() => null))?.size ?? 0;
+    return (await appendableFrom(src.absPath, destPath, destSize)) ? src.sizeBytes - destSize : src.sizeBytes;
+}
+
+async function tryAppendTail(src: string, dest: string, destSize: number): Promise<boolean> {
+    if (!(await appendableFrom(src, dest, destSize))) return false;
+
+    let srcHandle;
+    try {
+        srcHandle = await fs.open(src, "r");
+        const tail = await srcHandle.readFile();
+        await fs.appendFile(dest, tail.subarray(destSize));
+        return true;
+    } catch {
+        // A failed append falls back to a whole-file copy, which self-heals a
+        // partial write on the next run.
+        return false;
+    } finally {
+        await srcHandle?.close().catch(() => {});
     }
 }
 
@@ -191,7 +220,7 @@ export async function runArchive(options: ArchiveOptions): Promise<ArchiveResult
 
         if (options.dryRun) {
             copied++;
-            bytesCopied += src.sizeBytes;
+            bytesCopied += await bytesToWrite(src, destPath, reason);
             console.log(`  ${reason.padEnd(7)}${src.relPath}`);
             continue;
         }

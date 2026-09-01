@@ -131,3 +131,59 @@ test("archive location resolves by explicit argument, then env, then default", (
         else process.env["SETTLED_ARCHIVE_DIR"] = saved;
     }
 });
+
+/**
+ * The dry-run is the canary. It is what caught the original 3.6 GB/day bug, and
+ * the 2026-08-26 audit measured it overstating by ~30× ever since the append
+ * optimisation landed: a scheduled run wrote 18.3 MB and the dry-run fifteen
+ * minutes later predicted 44.4 MB. A canary calibrated permanently high is a
+ * canary nobody will believe the next time it is right.
+ */
+
+test("the dry-run predicts the delta an append would write, not the whole file", async () => {
+    const { source, dest } = await scratch();
+    const file = path.join(source, "projects", "p", "s.jsonl");
+    const first = `${"x".repeat(200_000)}\n`;
+    await fs.writeFile(file, first, "utf8");
+    await runArchive(opts(source, dest));
+
+    const added = `${"y".repeat(500)}\n`;
+    await fs.appendFile(file, added, "utf8");
+
+    const predicted = await runArchive({ ...opts(source, dest), dryRun: true });
+    assert.equal(predicted.copied, 1, "the grown file is still reported as work to do");
+    assert.ok(
+        predicted.bytesCopied < first.length / 10,
+        `dry-run must predict the tail, got ${predicted.bytesCopied} bytes for a ${added.length}-byte append`,
+    );
+
+    // And the prediction must match what the real run then writes.
+    const actual = await runArchive(opts(source, dest));
+    assert.equal(predicted.bytesCopied, actual.bytesCopied, "prediction and reality must agree");
+});
+
+test("the dry-run still predicts a full copy for a rewritten file", async () => {
+    const { source, dest } = await scratch();
+    const file = path.join(source, "projects", "p", "s.jsonl");
+    await fs.writeFile(file, `${"a".repeat(100_000)}\n`, "utf8");
+    await runArchive(opts(source, dest));
+
+    // Rewritten longer with different content: the overlap check fails, so the
+    // real path falls back to a whole-file copy and the prediction must too.
+    const rewritten = `${"b".repeat(150_000)}\n`;
+    await fs.writeFile(file, rewritten, "utf8");
+
+    const predicted = await runArchive({ ...opts(source, dest), dryRun: true });
+    assert.equal(predicted.bytesCopied, rewritten.length, "a rewrite costs the whole file");
+
+    const actual = await runArchive(opts(source, dest));
+    assert.equal(predicted.bytesCopied, actual.bytesCopied, "prediction and reality must agree");
+});
+
+test("the dry-run writes nothing", async () => {
+    const { source, dest } = await scratch();
+    await fs.writeFile(path.join(source, "projects", "p", "s.jsonl"), "line\n", "utf8");
+    const predicted = await runArchive({ ...opts(source, dest), dryRun: true });
+    assert.equal(predicted.copied, 1);
+    await assert.rejects(() => fs.stat(path.join(dest, "projects", "p", "s.jsonl")), "dry-run must not create the archive");
+});
