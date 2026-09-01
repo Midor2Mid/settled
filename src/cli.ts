@@ -46,7 +46,8 @@ ask / decisions options:
   --no-git          Transcripts only. By default git history is read too.
   --git-only        Skip transcripts.
   --limit <n>       How many to show (ask: 8, decisions: 40). 0 for all.
-  --kind <k>        Only directive | constraint | approval | preference | recorded.
+  --kind <k>        Only directive | constraint | rejection | defect | approval |
+                    preference | recorded.
   --context         Show what each decision was a reply to.
   --markdown        Emit a citable Markdown log instead of terminal output.
   --json            Emit the candidates as JSON, for generating a page from.
@@ -357,6 +358,23 @@ async function collectDecisions(
     return all;
 }
 
+/**
+ * `--kind`, validated once for both commands whose help advertises it.
+ *
+ * It lived inside `cmdDecisions` and `cmdAsk` never read it, so for a week
+ * `ask --kind recorded` returned constraints and rejections unchanged and
+ * `ask --kind nonsense` was accepted in silence. Validation belongs next to the
+ * flag, not inside one of its two callers.
+ */
+function requestedKind(argv: readonly string[]): { ok: true; kind: string | undefined } | { ok: false } {
+    const kind = flagValue(argv, "--kind");
+    if (kind !== undefined && !(kind in KIND_LABEL)) {
+        console.error(`Error: --kind must be one of ${Object.keys(KIND_LABEL).join(", ")}`);
+        return { ok: false };
+    }
+    return { ok: true, kind };
+}
+
 function printCandidate(c: DecisionCandidate, withContext: boolean): void {
     const when = c.timestamp ? localStamp(c.timestamp) : "(no time)";
     const id = (c.sessionId ?? "????????").slice(0, 8);
@@ -399,6 +417,8 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
     }
     const archiveDir = resolveArchiveDir(flagValue(argv, "--archive"));
     const project = flagValue(argv, "--project");
+    const wanted = requestedKind(argv);
+    if (!wanted.ok) return 2;
     const limitRaw = flagValue(argv, "--limit");
     const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
 
@@ -410,7 +430,8 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
         return 2;
     }
 
-    const all = await collectDecisions(archiveDir, project, sources);
+    const collected = await collectDecisions(archiveDir, project, sources);
+    const all = wanted.kind ? collected.filter((c) => c.kind === wanted.kind) : collected;
     const ranked = all
         .map((c) => ({ c, s: scoreAgainstQuery(c, terms) }))
         .filter((x) => x.s > 0)
@@ -432,7 +453,9 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
 async function cmdDecisions(argv: readonly string[]): Promise<number> {
     const archiveDir = resolveArchiveDir(flagValue(argv, "--archive"));
     const project = flagValue(argv, "--project");
-    const kind = flagValue(argv, "--kind");
+    const wanted = requestedKind(argv);
+    if (!wanted.ok) return 2;
+    const kind = wanted.kind;
     const limitRaw = flagValue(argv, "--limit");
     const limit = limitRaw === undefined ? 40 : Number.parseInt(limitRaw, 10);
     const withContext = argv.includes("--context");
@@ -441,13 +464,7 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     const sources = { transcripts: !argv.includes("--git-only"), git: !argv.includes("--no-git") };
 
     let all = await collectDecisions(archiveDir, project, sources);
-    if (kind) {
-        if (!(kind in KIND_LABEL)) {
-            console.error(`Error: --kind must be one of ${Object.keys(KIND_LABEL).join(", ")}`);
-            return 2;
-        }
-        all = all.filter((c) => c.kind === kind);
-    }
+    if (kind) all = all.filter((c) => c.kind === kind);
     all.sort((a, b) => Date.parse(b.timestamp ?? "0") - Date.parse(a.timestamp ?? "0"));
     const shown = limit === 0 ? all : all.slice(0, limit);
 
