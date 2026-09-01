@@ -164,7 +164,7 @@ test("natural-phrasing eval: the recorded hit rate, misses included", async (t) 
     assert.deepEqual(
         changed,
         [],
-        `natural-phrasing hit rate is ${found}/${NATURAL.length}, recorded as 6/8. Update the table and the README together: ${changed.join("; ")}`,
+        `natural-phrasing hit rate is ${found}/${NATURAL.length}, recorded as ${NATURAL.filter((c) => c.found).length}/${NATURAL.length}. Update the table and the README together: ${changed.join("; ")}`,
     );
 });
 
