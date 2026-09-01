@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { proseSegments, type DecisionCandidate, type DecisionKind } from "./decisions.js";
 
@@ -32,7 +33,7 @@ export interface Repo {
 }
 
 export interface GitOptions {
-    /** Directory to scan for repos. Defaults to the workspace above this one. */
+    /** Directory to scan for repos. Defaults to the workspace holding the cwd's repo. */
     readonly root?: string | undefined;
     /** Most recent N commits per repo. Keeps a 500-commit repo from dominating. */
     readonly maxCommits?: number | undefined;
@@ -44,12 +45,54 @@ const DEFAULT_MAX_COMMITS = 300;
 export const SUBJECT_NOISE =
     /^(merge (branch|pull|remote)|revert "|wip\b|initial commit$|bump |chore\(deps\): |update (readme|changelog)$|\d+\.\d+\.\d+$)/i;
 
-export function resolveRepoRoot(override?: string): string {
+function isRepo(dir: string): boolean {
+    return existsSync(path.join(dir, ".git"));
+}
+
+/** Does this directory hold repos one level down, i.e. is it a workspace? */
+function holdsRepos(dir: string): boolean {
+    let entries;
+    try {
+        entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+        return false;
+    }
+    return entries.some((e) => e.isDirectory() && !e.name.startsWith(".") && isRepo(path.join(dir, e.name)));
+}
+
+/**
+ * The workspace is the directory that *holds* repos, reached by walking up from
+ * the cwd to the repo it sits in and taking that repo's parent — unless the repo
+ * itself holds repos, which is the container case (`Products/` has its own repo
+ * and every product under it). Outside any repo, read what is here rather than
+ * guessing upward.
+ */
+function discoverWorkspace(from: string): string {
+    let dir = from;
+    for (;;) {
+        if (isRepo(dir)) {
+            if (holdsRepos(dir)) return dir;
+            const parent = path.dirname(dir);
+            return parent === dir ? dir : parent;
+        }
+        const parent = path.dirname(dir);
+        if (parent === dir) return from;
+        dir = parent;
+    }
+}
+
+/**
+ * The default used to be `cwd/..`, which is the workspace only when the cwd is
+ * itself a product folder. The 2026-08-26 audit measured the cost: `settled ask`
+ * had been run 24 times and every one of them from this product's own directory,
+ * because anywhere else it read the wrong disk and found nothing. A tool for
+ * asking "was this decided?" mid-task has to work from where the task is.
+ */
+export function resolveRepoRoot(override?: string, cwd: string = process.cwd()): string {
     if (override) return path.resolve(override);
     const fromEnv = process.env["SETTLED_REPO_ROOT"];
     if (fromEnv) return path.resolve(fromEnv);
-    // The workspace containing this product, i.e. Products/.
-    return path.resolve(process.cwd(), "..");
+    return discoverWorkspace(path.resolve(cwd));
 }
 
 /**

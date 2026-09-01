@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unwrapBody, withoutTypePrefix, SUBJECT_NOISE } from "./git.js";
+import { unwrapBody, withoutTypePrefix, SUBJECT_NOISE, resolveRepoRoot } from "./git.js";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { proseSegments } from "./decisions.js";
 
 /**
@@ -52,4 +55,57 @@ test("noise subjects are recognised as recording no decision", () => {
 test("unwrapping is safe on empty and single-line bodies", () => {
     assert.equal(unwrapBody(""), "");
     assert.equal(unwrapBody("One line."), "One line.");
+});
+
+/**
+ * Where the root comes from when nobody says.
+ *
+ * The audit of 2026-08-26 measured that `settled ask` had only ever been run
+ * from this product's own folder — 24 invocations, one session, all from
+ * `Products/settled`. The reason was the default: `cwd/..`. That is the
+ * workspace only when the cwd happens to be a product folder, so the tool
+ * silently read the wrong disk anywhere else, which is every place a developer
+ * actually asks "was this decided?".
+ *
+ * The rule these tests pin down: the workspace is the directory that *holds*
+ * repos, found by walking up from the cwd — not blindly one level up.
+ */
+
+async function repoFixture(): Promise<string> {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "settled-root-test-"));
+    // A workspace holding two product repos, one of them with nested source.
+    for (const name of ["prod-a", "prod-b"]) {
+        await fs.mkdir(path.join(root, "ws", name, ".git"), { recursive: true });
+    }
+    await fs.mkdir(path.join(root, "ws", "prod-a", "src", "deep"), { recursive: true });
+    return path.join(root, "ws");
+}
+
+test("the root is the workspace above the repo, from anywhere inside that repo", async () => {
+    const ws = await repoFixture();
+    // The failing case: two levels down inside a product, `cwd/..` names the
+    // product's own src/, and discovery finds nothing at all.
+    const deep = path.join(ws, "prod-a", "src", "deep");
+    assert.equal(resolveRepoRoot(undefined, deep), ws);
+    assert.equal(resolveRepoRoot(undefined, path.join(ws, "prod-a")), ws);
+});
+
+test("a workspace that is itself a repo is the root, not its parent", async () => {
+    const ws = await repoFixture();
+    // Products/ has its own container repo. Walking to the nearest .git and
+    // taking the parent would step outside the workspace entirely.
+    await fs.mkdir(path.join(ws, ".git"), { recursive: true });
+    assert.equal(resolveRepoRoot(undefined, ws), ws);
+});
+
+test("outside any repo the root is the cwd, not a guess above it", async () => {
+    const ws = await repoFixture();
+    const orphan = path.join(ws, "..", "orphan");
+    await fs.mkdir(orphan, { recursive: true });
+    assert.equal(resolveRepoRoot(undefined, orphan), path.resolve(orphan));
+});
+
+test("an explicit root still wins over discovery", async () => {
+    const ws = await repoFixture();
+    assert.equal(resolveRepoRoot(ws, path.join(ws, "prod-a")), ws);
 });
