@@ -101,9 +101,16 @@ test("known-answer eval: every decision ranks first for its query", async (t) =>
  * review board, metered billing, Copilot Memory GA)" all along.
  *
  * So these eight questions were written down *before* any of them was run, and
- * the recorded outcome is whatever they gave: **6 of 8** put the answer in the
- * top 3 as of 2026-09-02. The two misses are named rather than removed, because
- * a metric you may edit after seeing it measures nothing.
+ * the recorded outcome is whatever they gave: 6 of 8 when first measured on
+ * 2026-09-02, **7 of 8** the same afternoon once the tie-break landed. The
+ * remaining miss is named rather than removed, because a metric you may edit
+ * after seeing it measures nothing.
+ *
+ * The 7th was earned, not tuned: "what did we decide about injecting context"
+ * moved from rank 4 to rank 3 because "Never inject into a model's context" is
+ * short and names its subject early, which is what the tie-break rewards. It
+ * was verified to be real 2026-08-24 material and not this session's own
+ * transcript, which the corpus also contains while this is being written.
  *
  * The assertion is the exact set, not a threshold, so an improvement fails this
  * test too — and the number in the README has to be corrected before it passes.
@@ -117,7 +124,7 @@ interface NaturalCase {
 }
 
 const NATURAL: readonly NaturalCase[] = [
-    { query: "why not teams", expect: /never teams/i, found: true, note: "rank 2 behind another real Teams decision" },
+    { query: "why not teams", expect: /never teams/i, found: true, note: "rank 1 and rank 2 among recorded decisions" },
     { query: "why typescript and not c#", expect: /use TypeScript/i, found: true, note: "rank 3" },
     { query: "should we build the archiver first", expect: /archive first|archive job/i, found: true, note: "rank 2" },
     { query: "is jira allowed as a source", expect: /jira/i, found: true, note: "rank 1" },
@@ -131,8 +138,8 @@ const NATURAL: readonly NaturalCase[] = [
     {
         query: "what did we decide about injecting context",
         expect: /inject/i,
-        found: false,
-        note: "MISS — rank 4. Constraint #1 is stated in CONSTRAINTS.md, and docs are not a source",
+        found: true,
+        note: "rank 3, was a rank-4 miss until the 2026-09-02 tie-break lifted it",
     },
     { query: "why is teams blocked", expect: /never teams/i, found: true, note: "rank 3" },
 ];
