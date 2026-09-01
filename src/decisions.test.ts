@@ -223,3 +223,39 @@ test("a query term made of regex metacharacters is matched, not executed", () =>
     // And an absent metacharacter term must simply not match, not throw.
     assert.equal(scoreAgainstQuery(dotted, ["node.js"]), 0);
 });
+
+test("on a tie, the decision that states its subject beats prose about deciding", () => {
+    // Measured 2026-09-02: both of these are weight-6 prose conclusions, one on
+    // `^never\s`, the other on `my answer:`. With "why not teams" reducing to
+    // ["teams"], every query bonus was identical and the order fell out of
+    // corpus position — so "Never Teams", the actual constraint, sat at rank 2
+    // behind a sentence that reaches the word at character 61 of 268.
+    const decision = candidate(
+        "Never Teams (protected APIs, Microsoft's review board, metered billing, Copilot Memory GA).",
+        { kind: "recorded", score: 6 },
+    );
+    const discussion = candidate(
+        `What would change my answer: a stream you control that isn't Teams, or an angle Copilot structurally can't cover — and *"linked to the code"* is the only candidate I've found there, which doubles the permission surface to reach one square metre Microsoft hasn't paved.`,
+        { kind: "recorded", score: 6 },
+    );
+    const terms = queryTerms("why not teams");
+    assert.ok(
+        scoreAgainstQuery(decision, terms) > scoreAgainstQuery(discussion, terms),
+        `the constraint must win the tie: ${scoreAgainstQuery(decision, terms)} vs ${scoreAgainstQuery(discussion, terms)}`,
+    );
+});
+
+test("the tie-break cannot overturn a real score difference", () => {
+    // The whole reason it is bounded. A short, subject-first candidate that the
+    // extractor scored a point lower must stay below the higher-scored one.
+    const weak = candidate("Teams.", { score: 5 });
+    const strong = candidate(
+        "After weighing the alternatives at some length, and reviewing what the platform actually permits today, the decision recorded here is to never build on Teams.",
+        { score: 6 },
+    );
+    const terms = queryTerms("teams");
+    assert.ok(
+        scoreAgainstQuery(strong, terms) > scoreAgainstQuery(weak, terms),
+        `score must dominate the tie-break: ${scoreAgainstQuery(strong, terms)} vs ${scoreAgainstQuery(weak, terms)}`,
+    );
+});

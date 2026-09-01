@@ -441,6 +441,36 @@ function containsWord(haystack: string, term: string): boolean {
     return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`).test(haystack);
 }
 
+/**
+ * A tie-break, bounded below half a point, so it separates candidates that are
+ * otherwise level rather than reordering ones that are not.
+ *
+ * Measured 2026-09-02: two weight-6 prose conclusions came back exactly level
+ * for "why not teams" — "Never Teams (protected APIs, Microsoft's review board,
+ * metered billing, Copilot Memory GA)" and a 268-character sentence opening
+ * "What would change my answer:" that reaches the word at character 61. Query
+ * scoring cannot tell them apart, so the order fell out of corpus position,
+ * which is no order at all. Both are genuine conclusions; only one is the
+ * decision.
+ *
+ * Both signals are ones this file already believes and had never applied to
+ * prose conclusions. **A decision states its subject up front** is why `around`
+ * reads only the opening 300 characters of context. **Brevity is decisiveness**
+ * is why a long assistant turn matching a whole-turn rule loses a point, and
+ * why redo phrasings are length-gated at 140 characters.
+ */
+function focus(own: string, terms: readonly string[]): number {
+    let earliest = Infinity;
+    for (const term of terms) {
+        const at = own.indexOf(term);
+        if (at >= 0 && at < earliest) earliest = at;
+    }
+    if (earliest === Infinity) return 0;
+    const upFront = 1 - Math.min(earliest, 200) / 200;
+    const brief = 1 - Math.min(own.length, 400) / 400;
+    return ((upFront + brief) / 2) * 0.5;
+}
+
 export function scoreAgainstQuery(candidate: DecisionCandidate, terms: readonly string[]): number {
     if (terms.length === 0) return candidate.score;
 
@@ -468,7 +498,8 @@ export function scoreAgainstQuery(candidate: DecisionCandidate, terms: readonly 
         ownWords * 8 + // the decision named it
         ownParts * 3 + // the letters are in there, inside something else
         aroundHits * 1 + // something nearby said it
-        (ownHits === terms.length ? 10 : 0)
+        (ownHits === terms.length ? 10 : 0) +
+        focus(own, terms) // tie-break only, always below 0.5
     );
 }
 
