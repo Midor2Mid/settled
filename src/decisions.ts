@@ -450,10 +450,43 @@ export function scoreAgainstQuery(candidate: DecisionCandidate, terms: readonly 
     );
 }
 
+/**
+ * Words a question is built from rather than about. Kept to function words and
+ * interrogatives: nothing here can be the subject of a decision, whereas "use",
+ * "teams" and "jira" can, so they are not in the list however common they are.
+ *
+ * "it" is deliberately absent, and the known-answer eval is why. With it filtered,
+ * "set it up" ranked "set up a health check for the archiver" first — a different
+ * decision that matches both surviving words. "it" is load-bearing in exactly the
+ * imperative phrasings this extractor targets ("set it up", "push it", "ship it"),
+ * so a pronoun that is filler in a sentence is a search term in a directive.
+ */
+const QUERY_FILLER = new Set([
+    "the", "an", "and", "or", "but", "if", "so", "as",
+    "is", "are", "was", "were", "be", "been", "being", "has", "have", "had",
+    "do", "does", "did", "can", "could", "will", "would", "should", "shall", "must",
+    "we", "us", "our", "you", "your", "they", "them", "their",
+    "this", "that", "these", "those", "there", "here",
+    "to", "of", "for", "on", "in", "at", "by", "with", "from", "about", "into", "over",
+    "what", "when", "where", "how", "why", "which", "who", "whom", "whose",
+    "not", "no", "any", "some",
+]);
+
+/**
+ * Filler is dropped rather than merely down-weighted. Measured 2026-08-26:
+ * "why not teams" ranked a commit body about a skill count above "Never Teams
+ * (protected APIs, Microsoft's review board, metered billing, Copilot Memory
+ * GA)", because long prose containing "why" and "not" scored two term hits
+ * against the real answer's one. Coverage is a ratio, so a filler word does not
+ * just add noise, it dilutes the subject.
+ */
 export function queryTerms(query: string): string[] {
-    return query
+    const all = query
         .toLowerCase()
         .split(/[^a-z0-9.+#-]+/i)
         .map((t) => t.trim())
         .filter((t) => t.length > 1);
+    const subjects = all.filter((t) => !QUERY_FILLER.has(t));
+    // A question made only of filler still has to search for something.
+    return subjects.length > 0 ? subjects : all;
 }

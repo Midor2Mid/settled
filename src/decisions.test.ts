@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findDecisions, proseSegments, type DecisionKind } from "./decisions.js";
+import {
+    findDecisions,
+    proseSegments,
+    queryTerms,
+    scoreAgainstQuery,
+    type DecisionCandidate,
+    type DecisionKind,
+} from "./decisions.js";
 import type { Session, Turn } from "./reader.js";
 
 /**
@@ -136,4 +143,51 @@ test("proseSegments splits sentences and strips markdown scaffolding", () => {
     const out = proseSegments("- **First point.** Second sentence here.\n1. A numbered item entirely.");
     assert.ok(out.length >= 2, `expected several segments, got ${out.length}`);
     assert.ok(!out.some((s) => s.startsWith("-") || /^\d+\./.test(s)), "list markers must be stripped");
+});
+
+/**
+ * A question's filler words must not outrank its subject.
+ *
+ * Measured 2026-08-26: asking "why not teams" returned, at rank 1, a commit body
+ * about a skill count in another repo. The corpus does hold the answer — "Never
+ * Teams (protected APIs, Microsoft's review board, metered billing, Copilot
+ * Memory GA)" — and asking "teams" alone found it. Adding "why not" pushed it
+ * off the page, because long prose containing "why" and "not" scored two term
+ * hits against the real answer's one.
+ */
+
+const candidate = (text: string, over: Partial<DecisionCandidate> = {}): DecisionCandidate => ({
+    source: "transcript",
+    kind: "constraint",
+    text,
+    context: null,
+    score: 5,
+    timestamp: "2026-08-24T11:38:00.000Z",
+    sessionId: "s1",
+    sessionTitle: null,
+    projectSlug: "p",
+    turnIndex: 0,
+    ...over,
+});
+
+test("question filler is not a search term", () => {
+    assert.deepEqual(queryTerms("why not teams"), ["teams"]);
+    assert.deepEqual(queryTerms("should we use typescript"), ["use", "typescript"]);
+    // "it" survives: the eval measured it deciding "set it up" against "set up X".
+    assert.deepEqual(queryTerms("set it up"), ["set", "it", "up"]);
+    // A query made only of filler still has to search for something.
+    assert.deepEqual(queryTerms("why not"), ["why", "not"]);
+});
+
+test("the subject outranks prose that merely contains the question's filler", () => {
+    const answer = candidate("Never Teams (protected APIs, Microsoft's review board, metered billing, Copilot Memory GA).");
+    const bystander = candidate(
+        "It is deliberately separable: the count and the set are different facts and neither one checks the other, which is why scripts/check-enumerations.mjs exists alongside this and not instead of it.",
+        { source: "git", kind: "rejection", score: 6 },
+    );
+    const terms = queryTerms("why not teams");
+    assert.ok(
+        scoreAgainstQuery(answer, terms) > scoreAgainstQuery(bystander, terms),
+        `the Teams decision must outrank the bystander: ${scoreAgainstQuery(answer, terms)} vs ${scoreAgainstQuery(bystander, terms)}`,
+    );
 });
