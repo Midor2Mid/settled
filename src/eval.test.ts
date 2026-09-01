@@ -91,6 +91,83 @@ test("known-answer eval: every decision ranks first for its query", async (t) =>
     assert.deepEqual(misses, [], `${CASES.length - misses.length}/${CASES.length} at rank 1. Regressions: ${misses.join("; ")}`);
 });
 
+/**
+ * The second eval: questions as a person would type them.
+ *
+ * The 2026-08-26 audit's sharpest criticism of the 12/12 above was that the
+ * queries were chosen to hit — keywords, not questions. It was right, and it
+ * demonstrated it: "why not teams" returned, at rank 1, a comic project's IPC
+ * traffic, while the corpus held "Never Teams (protected APIs, Microsoft's
+ * review board, metered billing, Copilot Memory GA)" all along.
+ *
+ * So these eight questions were written down *before* any of them was run, and
+ * the recorded outcome is whatever they gave: **6 of 8** put the answer in the
+ * top 3 as of 2026-09-02. The two misses are named rather than removed, because
+ * a metric you may edit after seeing it measures nothing.
+ *
+ * The assertion is the exact set, not a threshold, so an improvement fails this
+ * test too — and the number in the README has to be corrected before it passes.
+ */
+interface NaturalCase {
+    readonly query: string;
+    readonly expect: RegExp;
+    /** Whether the answer is in the top 3 today. False is a recorded miss. */
+    readonly found: boolean;
+    readonly note: string;
+}
+
+const NATURAL: readonly NaturalCase[] = [
+    { query: "why not teams", expect: /never teams/i, found: true, note: "rank 2 behind another real Teams decision" },
+    { query: "why typescript and not c#", expect: /use TypeScript/i, found: true, note: "rank 3" },
+    { query: "should we build the archiver first", expect: /archive first|archive job/i, found: true, note: "rank 2" },
+    { query: "is jira allowed as a source", expect: /jira/i, found: true, note: "rank 1" },
+    {
+        query: "how often does the archive run",
+        expect: /hourly|scheduled task/i,
+        found: false,
+        note: "MISS — the cadence lives in the scheduled-task install, and no turn states it as a decision",
+    },
+    { query: "did we decide to publish the decision log", expect: /publish/i, found: true, note: "rank 1" },
+    {
+        query: "what did we decide about injecting context",
+        expect: /inject/i,
+        found: false,
+        note: "MISS — rank 4. Constraint #1 is stated in CONSTRAINTS.md, and docs are not a source",
+    },
+    { query: "why is teams blocked", expect: /never teams/i, found: true, note: "rank 3" },
+];
+
+test("natural-phrasing eval: the recorded hit rate, misses included", async (t) => {
+    if (!(await corpusPresent())) {
+        t.skip("no archive on this machine — run `settled archive` first");
+        return;
+    }
+
+    const changed: string[] = [];
+    let found = 0;
+
+    for (const c of NATURAL) {
+        let stdout = "";
+        try {
+            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3"], { maxBuffer: 16 * 1024 * 1024 }));
+        } catch (err) {
+            stdout = (err as { stdout?: string }).stdout ?? "";
+        }
+        const lines = stdout.split("\n").filter((l) => DECISION_LINE.test(l));
+        const hit = lines.some((l) => c.expect.test(l));
+        if (hit) found++;
+        if (hit !== c.found) {
+            changed.push(`"${c.query}" is now ${hit ? "FOUND (better than recorded)" : "a MISS (regression)"} — recorded: ${c.note}`);
+        }
+    }
+
+    assert.deepEqual(
+        changed,
+        [],
+        `natural-phrasing hit rate is ${found}/${NATURAL.length}, recorded as 6/8. Update the table and the README together: ${changed.join("; ")}`,
+    );
+});
+
 test("finding nothing says so, rather than returning something irrelevant", async (t) => {
     if (!(await corpusPresent())) {
         t.skip("no archive on this machine");
