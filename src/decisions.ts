@@ -432,7 +432,12 @@ export function findDecisions(session: Session): DecisionCandidate[] {
  * are real matches; it just counts for less.
  */
 function containsWord(haystack: string, term: string): boolean {
-    const escaped = term.replace(/[.*+?^${}()|[\]\-]/g, "\export function scoreAgainstQuery(");
+    // A replacer function, not a replacement string. The string form of this
+    // escape is what broke it: `$&` in a replacement means "the matched text",
+    // so the escape silently rewrote itself and `settled ask ".net"` died with
+    // "Unterminated group". A function receives the character and returns it
+    // escaped, with no token interpretation anywhere in the path.
+    const escaped = term.replace(/[.*+?^${}()|[\]\\-]/g, (ch) => `\\${ch}`);
     return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`).test(haystack);
 }
 

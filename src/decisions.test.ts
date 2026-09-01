@@ -207,3 +207,19 @@ test("a whole word outranks the same letters inside a longer one", () => {
         `whole word must win: ${scoreAgainstQuery(answer, terms)} vs ${scoreAgainstQuery(identifier, terms)}`,
     );
 });
+
+test("a query term made of regex metacharacters is matched, not executed", () => {
+    // `settled ask ".net"` died with "Unterminated group". The escape inside
+    // containsWord had been corrupted into a literal string, so `.` `+` `(`
+    // reached `new RegExp` unescaped. It survived every test and every live
+    // query because "teams" contains no metacharacter — and in a .NET
+    // developer's corpus, ".net" is close to the most likely query there is.
+    const dotted = candidate("The .NET/EF analyser is a separate track, not built.");
+    assert.ok(scoreAgainstQuery(dotted, [".net"]) > 0, ".net must match as a whole word");
+
+    const plussed = candidate("C++ was ruled out for this.");
+    assert.ok(scoreAgainstQuery(plussed, ["c++"]) > 0, "c++ must match as a whole word");
+
+    // And an absent metacharacter term must simply not match, not throw.
+    assert.equal(scoreAgainstQuery(dotted, ["node.js"]), 0);
+});
