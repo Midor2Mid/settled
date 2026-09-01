@@ -104,3 +104,26 @@ test("assistant thinking and text are separate turns", async () => {
     assert.ok(s.turns.some((t) => t.role === "assistant" && t.text === "the visible answer"));
     assert.ok(s.turns.some((t) => t.role === "tool_use" && t.toolName === "Bash"));
 });
+
+test("a message from another Claude session is not this human deciding", async () => {
+    // The 2026-08-26 audit's rank-1 result for "why not teams" was this shape:
+    // one session's IPC notification, read as a decision taken by the person at
+    // the keyboard. It is another process talking, and it arrives in the user
+    // role like any other injection.
+    const file = await transcript([
+        {
+            ...base,
+            type: "user",
+            message: {
+                role: "user",
+                content:
+                    'Another Claude session sent a message: <cross-session-message from="uds:\\.\pipe\LOCAL\cc-msg-abc" from-name="personal-site-b0" from-mode="bypass"> CHECKS.md is in: comics 3bafde9 — the check-arms row next to yours.</cross-session-message>',
+            },
+        },
+        { ...base, type: "user", message: { role: "user", content: "[SYSTEM NOTIFICATION - NOT USER INPUT]\nBackground command completed." } },
+        { ...base, type: "user", message: { role: "user", content: "a real instruction" } },
+    ]);
+    const s = await readSession(file);
+    assert.equal(s.humanTurns, 1, `expected 1 human turn, got ${s.humanTurns}`);
+    assert.equal(s.turns.filter((t) => t.role === "meta").length, 2, "both injections must be kept as meta");
+});

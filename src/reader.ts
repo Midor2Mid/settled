@@ -90,6 +90,12 @@ const INJECTION_MARKERS: readonly string[] = [
     // the human speaking, which inflates human-turn counts and pollutes extraction.
     "(Re-invocation of",
     "Re-invocation of /",
+    // Another process talking. The 2026-08-26 audit found one of these ranked
+    // first for "why not teams" — a comic's IPC traffic read as a decision this
+    // person took. A notification is not speech, whoever it is about.
+    "Another Claude session sent a message",
+    "<cross-session-message",
+    "[SYSTEM NOTIFICATION - NOT USER INPUT]",
 ];
 
 /** Pasted-image placeholders, e.g. "image original 2082x1295". Not speech. */
