@@ -191,3 +191,19 @@ test("the subject outranks prose that merely contains the question's filler", ()
         `the Teams decision must outrank the bystander: ${scoreAgainstQuery(answer, terms)} vs ${scoreAgainstQuery(bystander, terms)}`,
     );
 });
+
+test("a whole word outranks the same letters inside a longer one", () => {
+    // Rank 1 for "teams" was a commit about a Teams *app manifest* — the word
+    // only ever appears there inside `teamsAppId`. Someone asking about Teams
+    // wants the decision that names it, not an identifier that contains it.
+    const answer = candidate("Never Teams (protected APIs, Microsoft's review board, metered billing, Copilot Memory GA).");
+    const identifier = candidate(
+        "`npm run package` resolves appManifest/manifest.json against BOT_ID from .env and a fresh teamsAppId, and writes the two required icons.",
+        { source: "git", kind: "rejection" },
+    );
+    const terms = queryTerms("why not teams");
+    assert.ok(
+        scoreAgainstQuery(answer, terms) > scoreAgainstQuery(identifier, terms),
+        `whole word must win: ${scoreAgainstQuery(answer, terms)} vs ${scoreAgainstQuery(identifier, terms)}`,
+    );
+});

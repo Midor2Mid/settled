@@ -424,6 +424,18 @@ export function findDecisions(session: Session): DecisionCandidate[] {
  * the turn that literally said "use TypeScript" — the context happened to
  * mention the word, so peripheral hits beat the real answer.
  */
+/**
+ * Whether the term appears as a word rather than buried in a longer one. Rank 1
+ * for "teams" was a commit whose only match was inside `teamsAppId`, above the
+ * turn that said "Never Teams" — an identifier that contains the word is not the
+ * decision that names it. A substring still counts, since plurals and inflections
+ * are real matches; it just counts for less.
+ */
+function containsWord(haystack: string, term: string): boolean {
+    const escaped = term.replace(/[.*+?^${}()|[\]\-]/g, "\export function scoreAgainstQuery(");
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`).test(haystack);
+}
+
 export function scoreAgainstQuery(candidate: DecisionCandidate, terms: readonly string[]): number {
     if (terms.length === 0) return candidate.score;
 
@@ -433,18 +445,23 @@ export function scoreAgainstQuery(candidate: DecisionCandidate, terms: readonly 
     // decision about Microsoft Teams. A proposal states its subject up front.
     const around = `${(candidate.context ?? "").slice(0, 300)} ${candidate.sessionTitle ?? ""}`.toLowerCase();
 
-    let ownHits = 0;
+    let ownWords = 0;
+    let ownParts = 0;
     let aroundHits = 0;
     for (const term of terms) {
-        if (own.includes(term)) ownHits++;
-        else if (around.includes(term)) aroundHits++;
+        if (own.includes(term)) {
+            if (containsWord(own, term)) ownWords++;
+            else ownParts++;
+        } else if (around.includes(term)) aroundHits++;
     }
+    const ownHits = ownWords + ownParts;
     if (ownHits === 0 && aroundHits === 0) return 0;
 
     const coverage = (ownHits + aroundHits) / terms.length;
     return (
         candidate.score * coverage +
-        ownHits * 8 + // the decision said it
+        ownWords * 8 + // the decision named it
+        ownParts * 3 + // the letters are in there, inside something else
         aroundHits * 1 + // something nearby said it
         (ownHits === terms.length ? 10 : 0)
     );
