@@ -5,6 +5,7 @@ import { resolveSourceRoots } from "./sources.js";
 import { listTranscriptFiles, readSession, type Session, type TurnRole } from "./reader.js";
 import { findDecisions, queryTerms, scoreAgainstQuery, termWeights, type DecisionCandidate } from "./decisions.js";
 import { findGitDecisions } from "./git.js";
+import { findDocsDecisions } from "./docs.js";
 import { checkHealth, type Status } from "./health.js";
 
 const USAGE = `settled — answers "was this decided, and where?"
@@ -43,8 +44,10 @@ show options:
 
 ask / decisions options:
   --project <text>  Only sessions or repos whose name contains <text>.
-  --no-git          Transcripts only. By default git history is read too.
-  --git-only        Skip transcripts.
+  --no-git          Skip git history. By default it is read too.
+  --no-docs         Skip repo docs (README/ROADMAP/CONSTRAINTS and friends).
+  --git-only        Git history only.
+  --docs-only       Repo docs only.
   --limit <n>       How many to show (ask: 8, decisions: 40). 0 for all.
   --kind <k>        Only directive | constraint | rejection | defect | approval |
                     preference | recorded.
@@ -333,7 +336,7 @@ const KIND_LABEL: Record<string, string> = {
 async function collectDecisions(
     archiveDir: string,
     project?: string,
-    sources: { transcripts: boolean; git: boolean } = { transcripts: true, git: true },
+    sources: { transcripts: boolean; git: boolean; docs: boolean } = { transcripts: true, git: true, docs: true },
 ): Promise<DecisionCandidate[]> {
     const needle = project?.toLowerCase();
     const all: DecisionCandidate[] = [];
@@ -351,6 +354,16 @@ async function collectDecisions(
         // Transcripts hold the deliberation; git holds what survived it, and is
         // not deleted on a retention timer. "Was this decided" wants both.
         for (const c of await findGitDecisions()) {
+            if (needle && !c.projectSlug.toLowerCase().includes(needle)) continue;
+            all.push(c);
+        }
+    }
+
+    if (sources.docs) {
+        // The docs hold what somebody sat down and wrote as settled — including
+        // this project's own dated decisions table, which the tool could not read
+        // until 2026-09-02. Never published; see NEVER_PUBLISH_SOURCES.
+        for (const c of await findDocsDecisions()) {
             if (needle && !c.projectSlug.toLowerCase().includes(needle)) continue;
             all.push(c);
         }
@@ -472,7 +485,11 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
     const limitRaw = flagValue(argv, "--limit");
     const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
 
-    const sources = { transcripts: !argv.includes("--git-only"), git: !argv.includes("--no-git") };
+    const sources = {
+        transcripts: !argv.includes("--git-only") && !argv.includes("--docs-only"),
+        git: !argv.includes("--no-git") && !argv.includes("--docs-only"),
+        docs: !argv.includes("--no-docs") && !argv.includes("--git-only"),
+    };
 
     const terms = queryTerms(query);
     if (terms.length === 0) {
@@ -514,7 +531,11 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     const withContext = argv.includes("--context");
     const markdown = argv.includes("--markdown");
     const asJson = argv.includes("--json");
-    const sources = { transcripts: !argv.includes("--git-only"), git: !argv.includes("--no-git") };
+    const sources = {
+        transcripts: !argv.includes("--git-only") && !argv.includes("--docs-only"),
+        git: !argv.includes("--no-git") && !argv.includes("--docs-only"),
+        docs: !argv.includes("--no-docs") && !argv.includes("--git-only"),
+    };
 
     const scoped = requestedBefore(argv);
     if (!scoped.ok) return 2;
