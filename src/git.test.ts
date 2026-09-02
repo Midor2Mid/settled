@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unwrapBody, withoutTypePrefix, SUBJECT_NOISE, resolveRepoRoot } from "./git.js";
+import { unwrapBody, withoutTypePrefix, SUBJECT_NOISE, resolveRepoRoot, commitScope } from "./git.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -108,4 +108,16 @@ test("outside any repo the root is the cwd, not a guess above it", async () => {
 test("an explicit root still wins over discovery", async () => {
     const ws = await repoFixture();
     assert.equal(resolveRepoRoot(ws, path.join(ws, "prod-a")), ws);
+});
+
+test("a commit's conventional scope is kept, because it says what the commit is about", () => {
+    // `feat(archive): register hourly scheduled task, hidden and battery-safe`
+    // is the decision that set the archiver's cadence, and withoutTypePrefix
+    // discarded the one word linking it to the question "how often does the
+    // archive run". The scope is the author's own statement of the area — the
+    // cheapest provenance in the data, and it was being thrown away.
+    assert.equal(commitScope("feat(archive): register hourly scheduled task"), "archive");
+    assert.equal(commitScope("fix(git)!: breaking change"), "git");
+    assert.equal(commitScope("docs: no scope on this one"), null);
+    assert.equal(commitScope("Close stage 3: pay register item 7"), null);
 });

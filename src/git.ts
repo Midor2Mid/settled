@@ -237,6 +237,23 @@ function commitConclusions(body: string): { text: string; weight: number; kind: 
 }
 
 /** Strip a conventional-commit prefix for readability; the literal text is kept. */
+/**
+ * The scope of a conventional-commit subject: the `archive` in
+ * `feat(archive): register hourly scheduled task`.
+ *
+ * withoutTypePrefix strips it along with the type, which threw away the
+ * author's own one-word statement of what the commit is about. That cost a real
+ * answer: the commit above is the decision that set the archiver's cadence, and
+ * with the scope gone it shared no vocabulary with "how often does the archive
+ * run". Kept as searchable context rather than as part of the decision text,
+ * because the scope is provenance, not something anybody said.
+ */
+export function commitScope(subject: string): string | null {
+    const m = /^[a-z]+\(([^)]*)\)!?:\s/i.exec(subject);
+    const scope = m?.[1]?.trim();
+    return scope ? scope : null;
+}
+
 export function withoutTypePrefix(subject: string): string {
     return subject.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, "");
 }
@@ -252,13 +269,16 @@ export async function findGitDecisions(options: GitOptions = {}): Promise<Decisi
         for (const commit of await readCommits(repo, maxCommits)) {
             const short = commit.sha.slice(0, 8);
             const cite = { sessionId: short, sessionTitle: withoutTypePrefix(commit.subject), projectSlug: repo.name };
+            const scope = commitScope(commit.subject);
 
             if (commit.subject && !SUBJECT_NOISE.test(commit.subject)) {
                 out.push({
                     source: "git",
                     kind: "directive",
                     text: withoutTypePrefix(commit.subject),
-                    context: null,
+                    // The scope, when the author gave one: searchable provenance,
+                    // not words anybody spoke.
+                    context: scope,
                     // Below a body conclusion on purpose: a subject says what was
                     // done, a body says why, and "why" is what a decision query wants.
                     score: 3,
@@ -275,7 +295,7 @@ export async function findGitDecisions(options: GitOptions = {}): Promise<Decisi
                     text: conclusion.text,
                     // The subject is genuine context here, unlike the transcript case:
                     // a commit body is always about its own subject.
-                    context: withoutTypePrefix(commit.subject) || null,
+                    context: [scope, withoutTypePrefix(commit.subject)].filter(Boolean).join(": ") || null,
                     score: conclusion.weight,
                     timestamp: commit.iso,
                     turnIndex: 0,
