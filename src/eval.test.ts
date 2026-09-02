@@ -213,7 +213,8 @@ test("natural-phrasing eval: the recorded hit rate, misses included", async (t) 
  * ranking gets tuned to its own test, so these eight were written down *before*
  * any of them was run, and before the last of those mechanisms was built.
  *
- * Recorded outcome: **5 of 8** in the top 3. That is the honest number and it is
+ * Recorded outcome: **6 of 8** in the top 3, having been 5 of 8 until repo docs
+ * became a source. That is the honest number and it is
  * lower than the automated one. Judged by regex alone the script said 6 of 8;
  * two of those were coincidences — "how often does the doctor run" matched the
  * word "daily" inside an unrelated 400-character conclusion, and "what did we
@@ -221,10 +222,22 @@ test("natural-phrasing eval: the recorded hit rate, misses included", async (t) 
  * rather than any decision. **A pattern that can be satisfied by a non-answer
  * inflates the score**, so both were checked by eye and one was tightened.
  *
- * The four misses are all the same shape as the original one: the answer exists
- * in a doc, an installer or a config rather than in any turn or commit. That is
- * the boundary of what a transcript-and-git extractor can reach, and it is worth
- * recording as a boundary rather than chasing with more synonyms.
+ * The misses were all the same shape as the original one: the answer exists in a
+ * doc, an installer or a config rather than in any turn or commit. One of them
+ * turned out to be a missing *capability* rather than a boundary — the answer was
+ * in README.md and this tool could not read docs at all — so docs are a source
+ * now, and that miss became a rank-1 hit.
+ *
+ * The two that remain are declined rather than unsolved, and the reasons differ.
+ * "What language is settled written in" is reachable but ranks below a genuine
+ * two-of-three lexical match ("ADR-0002 already settled the fidelity question …
+ * tree-sitter and language servers"), and closing it needs an alias from
+ * `language` to a list of language names — a list that never closes, unlike the
+ * eight ways to say a frequency. "How often does the doctor run" has its answer
+ * in exactly one place: a shell comment inside a README usage fence. Extracting
+ * fences would make every example command a decision. The honest fix there is to
+ * write the sentence, and writing it *in order to* move this number would be
+ * tuning the corpus to the test.
  */
 interface HoldoutCase {
     readonly query: string;
@@ -255,8 +268,8 @@ const HOLDOUT: readonly HoldoutCase[] = [
     {
         query: "should the archiver ever delete anything",
         expect: /never delete|read-only|read only/i,
-        found: false,
-        note: "MISS — 'never mutate the source' is a header comment in archive.ts, and docs are not a source",
+        found: true,
+        note: "rank 1 in README.md, once repo docs became a source — it was never a ranking problem",
     },
     {
         // Tightened: bare /astro/ was also satisfied by `Chuong08.astro` and
