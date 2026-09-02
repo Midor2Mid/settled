@@ -11,6 +11,24 @@ const run = promisify(execFile);
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
 
 /**
+ * Every eval question is asked *as of* this date, and the reason is that the
+ * evals were caught measuring themselves.
+ *
+ * `ask` reads the live Claude directory by design, so the session running these
+ * tests is part of the corpus they search. On 2026-09-02 that produced two false
+ * hits: "what did we decide about injecting context" matched an assistant turn
+ * from ten minutes earlier that quoted the query while discussing the eval, and
+ * "why is teams blocked" matched the human turn asking for "Never Teams" to be
+ * ranked first. Both looked like retrieval working. Neither was.
+ *
+ * A fixed date makes the corpus a fixed corpus, so the number means the same
+ * thing on two different days. It has to be moved forward deliberately, which is
+ * the point: widening the window is a decision, not a side effect of time
+ * passing.
+ */
+const AS_OF = "2026-09-02";
+
+/**
  * The known-answer eval: the product's only real regression guard.
  *
  * Extraction quality has no ground truth in general — "was that a decision or
@@ -75,7 +93,7 @@ test("known-answer eval: every decision ranks first for its query", async (t) =>
     for (const c of CASES) {
         let stdout = "";
         try {
-            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3"], { maxBuffer: 16 * 1024 * 1024 }));
+            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3", "--before", AS_OF], { maxBuffer: 16 * 1024 * 1024 }));
         } catch (err) {
             // `ask` exits non-zero when nothing matches, which is itself a miss.
             stdout = (err as { stdout?: string }).stdout ?? "";
@@ -101,19 +119,26 @@ test("known-answer eval: every decision ranks first for its query", async (t) =>
  * review board, metered billing, Copilot Memory GA)" all along.
  *
  * So these eight questions were written down *before* any of them was run, and
- * the recorded outcome is whatever they gave: 6 of 8 when first measured on
- * 2026-09-02, **7 of 8** the same afternoon once the tie-break landed. The
- * remaining miss is named rather than removed, because a metric you may edit
- * after seeing it measures nothing.
+ * the recorded outcome is whatever they gave. It went 6 of 8, then 7 of 8 once
+ * the tie-break landed, then **8 of 8** — but only the first two of those were
+ * measured honestly, and the story of the third is the useful part.
  *
- * The 7th was earned, not tuned: "what did we decide about injecting context"
- * moved from rank 4 to rank 3 because "Never inject into a model's context" is
- * short and names its subject early, which is what the tie-break rewards. It
- * was verified to be real 2026-08-24 material and not this session's own
- * transcript, which the corpus also contains while this is being written.
+ * The 8/8 was first reported while two cases were being satisfied by *this
+ * session's own transcript*: `ask` reads the live Claude directory, so an
+ * assistant turn discussing the eval matched "injecting context", and the human
+ * turn asking for "Never Teams" to rank first matched "why is teams blocked".
+ * Hence `AS_OF` above. A third case passed on a pattern of my own that was too
+ * loose — `/hourly|scheduled task/` let a line that merely *verified* the task
+ * count as an answer to "how often", so it is `/hourly/` now.
+ *
+ * Re-measured against a fixed corpus with the tightened pattern, and every hit
+ * read by eye rather than by regex: 8 of 8, the last one earned by keeping the
+ * conventional-commit scope searchable so `feat(archive): register hourly
+ * scheduled task` could be reached by a question about the archive.
  *
  * The assertion is the exact set, not a threshold, so an improvement fails this
  * test too — and the number in the README has to be corrected before it passes.
+ * See the blind holdout below for the check on whether these eight got tuned.
  */
 interface NaturalCase {
     readonly query: string;
@@ -130,9 +155,12 @@ const NATURAL: readonly NaturalCase[] = [
     { query: "is jira allowed as a source", expect: /jira/i, found: true, note: "rank 1" },
     {
         query: "how often does the archive run",
-        expect: /hourly|scheduled task/i,
-        found: false,
-        note: "MISS — the cadence lives in the scheduled-task install, and no turn states it as a decision",
+        // Tightened 2026-09-02 after auditing by eye: "scheduled task" is not a
+        // frequency, and it let a line that merely verified the task pass as an
+        // answer to "how often".
+        expect: /hourly/i,
+        found: true,
+        note: "rank 3 — the cadence commit itself, reachable once its feat(archive) scope became searchable",
     },
     { query: "did we decide to publish the decision log", expect: /publish/i, found: true, note: "rank 1" },
     {
@@ -156,7 +184,7 @@ test("natural-phrasing eval: the recorded hit rate, misses included", async (t) 
     for (const c of NATURAL) {
         let stdout = "";
         try {
-            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3"], { maxBuffer: 16 * 1024 * 1024 }));
+            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3", "--before", AS_OF], { maxBuffer: 16 * 1024 * 1024 }));
         } catch (err) {
             stdout = (err as { stdout?: string }).stdout ?? "";
         }
@@ -172,6 +200,103 @@ test("natural-phrasing eval: the recorded hit rate, misses included", async (t) 
         changed,
         [],
         `natural-phrasing hit rate is ${found}/${NATURAL.length}, recorded as ${NATURAL.filter((c) => c.found).length}/${NATURAL.length}. Update the table and the README together: ${changed.join("; ")}`,
+    );
+});
+
+
+/**
+ * The third eval: a blind holdout, and the reason it exists.
+ *
+ * By 2026-09-02 three ranking mechanisms had been added to close one miss in the
+ * eight questions above — cadence aliases, IDF term weighting, and a required
+ * interrogative. Eight questions is a small target and that is exactly how a
+ * ranking gets tuned to its own test, so these eight were written down *before*
+ * any of them was run, and before the last of those mechanisms was built.
+ *
+ * Recorded outcome: **5 of 8** in the top 3. That is the honest number and it is
+ * lower than the automated one. Judged by regex alone the script said 6 of 8;
+ * two of those were coincidences — "how often does the doctor run" matched the
+ * word "daily" inside an unrelated 400-character conclusion, and "what did we
+ * decide about astro" matched a technical observation about Astro's module graph
+ * rather than any decision. **A pattern that can be satisfied by a non-answer
+ * inflates the score**, so both were checked by eye and one was tightened.
+ *
+ * The four misses are all the same shape as the original one: the answer exists
+ * in a doc, an installer or a config rather than in any turn or commit. That is
+ * the boundary of what a transcript-and-git extractor can reach, and it is worth
+ * recording as a boundary rather than chasing with more synonyms.
+ */
+interface HoldoutCase {
+    readonly query: string;
+    readonly expect: RegExp;
+    readonly found: boolean;
+    readonly note: string;
+}
+
+const HOLDOUT: readonly HoldoutCase[] = [
+    { query: "did we decide to block jira", expect: /block jira/i, found: true, note: "rank 1" },
+    { query: "why did we stop re-copying the whole file", expect: /append the tail/i, found: true, note: "rank 1" },
+    { query: "what did we agree about em dashes", expect: /em dashes/i, found: true, note: "rank 1" },
+    { query: "when did we decide to publish the decision log", expect: /publish the decision log/i, found: true, note: "rank 1" },
+    {
+        query: "what language is settled written in",
+        expect: /typescript/i,
+        found: false,
+        note: "MISS — the decision says 'use TypeScript', and the question says 'language'",
+    },
+    {
+        // Tightened: bare /daily/ matched the word inside an unrelated conclusion,
+        // which is a coincidence rather than an answer about the doctor.
+        query: "how often does the doctor run",
+        expect: /(?=.*doctor)(?=.*daily)/i,
+        found: false,
+        note: "MISS — the 09:00 daily cadence lives in the scheduled-task installer, not in any turn",
+    },
+    {
+        query: "should the archiver ever delete anything",
+        expect: /never delete|read-only|read only/i,
+        found: false,
+        note: "MISS — 'never mutate the source' is a header comment in archive.ts, and docs are not a source",
+    },
+    {
+        // Tightened: bare /astro/ was also satisfied by `Chuong08.astro` and
+        // `Cast.astro` — file paths, not decisions. The lookbehind drops the
+        // extension case and keeps "Astro's built-in slide is replaced".
+        query: "what did we decide about astro",
+        expect: /(?<!\.)\bastro\b/i,
+        found: true,
+        note: "rank 2 — 'Astro's built-in slide is replaced rather than retimed'",
+    },
+];
+
+test("blind-holdout eval: written before it was run, recorded as it came out", async (t) => {
+    if (!(await corpusPresent())) {
+        t.skip("no archive on this machine — run `settled archive` first");
+        return;
+    }
+
+    const changed: string[] = [];
+    let found = 0;
+
+    for (const c of HOLDOUT) {
+        let stdout = "";
+        try {
+            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3", "--before", AS_OF], { maxBuffer: 16 * 1024 * 1024 }));
+        } catch (err) {
+            stdout = (err as { stdout?: string }).stdout ?? "";
+        }
+        const lines = stdout.split("\n").filter((l) => DECISION_LINE.test(l));
+        const hit = lines.some((l) => c.expect.test(l));
+        if (hit) found++;
+        if (hit !== c.found) {
+            changed.push(`"${c.query}" is now ${hit ? "FOUND (better than recorded)" : "a MISS (regression)"} — recorded: ${c.note}`);
+        }
+    }
+
+    assert.deepEqual(
+        changed,
+        [],
+        `blind-holdout hit rate is ${found}/${HOLDOUT.length}, recorded as ${HOLDOUT.filter((c) => c.found).length}/${HOLDOUT.length}: ${changed.join("; ")}`,
     );
 });
 
