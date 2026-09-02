@@ -76,3 +76,54 @@ test("--help lists every kind the extractor can produce", async () => {
         assert.match(stdout, new RegExp(kind), `--help must mention the ${kind} kind`);
     }
 });
+
+test("ask can be asked what was known before a date", async (t) => {
+    if (!(await corpusPresent())) {
+        t.skip("no archive on this machine");
+        return;
+    }
+    // Measurement integrity, not a convenience. `ask` reads the live Claude
+    // directory by design, so an eval that shells out to it while the session
+    // being measured is still being written is measuring itself: on 2026-09-02
+    // two eval cases were satisfied by this conversation's own transcript
+    // quoting the query. A time-scoped question is reproducible.
+    const { stdout } = await ask(["teams", "--before", "2026-08-26", "--limit", "8"]);
+    const dates = stdout
+        .split("\n")
+        .map((l) => /^(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}\s{2}\S/.exec(l)?.[1])
+        .filter((d): d is string => d !== undefined);
+
+    assert.ok(dates.length > 0, "the query must still return something");
+    for (const d of dates) assert.ok(d < "2026-08-26", `--before must exclude ${d}`);
+});
+
+test("an unparseable --before is refused rather than ignored", async (t) => {
+    if (!(await corpusPresent())) {
+        t.skip("no archive on this machine");
+        return;
+    }
+    const { stdout, code } = await ask(["teams", "--before", "last tuesday"]);
+    assert.notEqual(code, 0, "a date it cannot read must not silently pass everything");
+    assert.match(stdout, /--before/i);
+});
+
+test("--before excludes the cutoff day in local time, the time the output is printed in", async (t) => {
+    if (!(await corpusPresent())) {
+        t.skip("no archive on this machine");
+        return;
+    }
+    // The first version of --before compared against UTC midnight while every
+    // line is printed in local time. At +07:00 that left a seven-hour window in
+    // which "before 2026-09-02" still returned 2026-09-02 lines, which is how
+    // the eval kept measuring the session that was running it. The boundary day
+    // is the only case worth testing; the interior was never in doubt.
+    const cutoff = "2026-09-02";
+    const { stdout } = await ask(["teams", "--before", cutoff, "--limit", "8"]);
+    const dates = stdout
+        .split("\n")
+        .map((l) => /^(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}\s{2}\S/.exec(l)?.[1])
+        .filter((d): d is string => d !== undefined);
+
+    assert.ok(dates.length > 0, "the query must still return something");
+    for (const d of dates) assert.ok(d < cutoff, `--before ${cutoff} must exclude a line printed as ${d}`);
+});

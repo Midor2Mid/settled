@@ -3,7 +3,7 @@ import path from "node:path";
 import { runArchive, resolveArchiveDir } from "./archive.js";
 import { resolveSourceRoots } from "./sources.js";
 import { listTranscriptFiles, readSession, type Session, type TurnRole } from "./reader.js";
-import { findDecisions, queryTerms, scoreAgainstQuery, type DecisionCandidate } from "./decisions.js";
+import { findDecisions, queryTerms, scoreAgainstQuery, termWeights, type DecisionCandidate } from "./decisions.js";
 import { findGitDecisions } from "./git.js";
 import { checkHealth, type Status } from "./health.js";
 
@@ -48,6 +48,7 @@ ask / decisions options:
   --limit <n>       How many to show (ask: 8, decisions: 40). 0 for all.
   --kind <k>        Only directive | constraint | rejection | defect | approval |
                     preference | recorded.
+  --before <date>   Only what was decided before <date>, e.g. 2026-08-26.
   --context         Show what each decision was a reply to.
   --markdown        Emit a citable Markdown log instead of terminal output.
   --json            Emit the candidates as JSON, for generating a page from.
@@ -366,6 +367,53 @@ async function collectDecisions(
  * `ask --kind nonsense` was accepted in silence. Validation belongs next to the
  * flag, not inside one of its two callers.
  */
+/**
+ * `--before <date>`: what was decided up to a point, excluding everything since.
+ *
+ * Added for measurement integrity before convenience. `ask` reads the live
+ * Claude directory by design, so an eval that shells out to it while the session
+ * under measurement is still being written is measuring itself — on 2026-09-02
+ * two of eight eval cases were satisfied by this conversation's own transcript
+ * quoting the query back. A time-scoped question is reproducible; an unscoped
+ * one against a live corpus is not.
+ *
+ * It refuses a date it cannot read rather than passing everything, because a
+ * filter that silently does not filter is this project's most-repeated bug.
+ */
+function requestedBefore(argv: readonly string[]): { ok: true; before: number | undefined } | { ok: false } {
+    const raw = flagValue(argv, "--before");
+    if (raw === undefined) return { ok: true, before: undefined };
+
+    // A bare date means local midnight, because every line this filters is
+    // *printed* in local time. Date.parse treats "2026-09-02" as UTC, which at
+    // +07:00 left a seven-hour window where "before 2026-09-02" still returned
+    // 2026-09-02 entries — and that window is exactly where the session running
+    // the eval lived, so the eval went on measuring itself while apparently
+    // scoped away from itself.
+    const bareDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (bareDate) {
+        const [, y, m, d] = bareDate;
+        return { ok: true, before: new Date(Number(y), Number(m) - 1, Number(d)).getTime() };
+    }
+
+    const at = Date.parse(raw);
+    if (Number.isNaN(at)) {
+        console.error(`Error: --before needs a date this can read, e.g. --before 2026-08-26. Got "${raw}".`);
+        return { ok: false };
+    }
+    return { ok: true, before: at };
+}
+
+/** Undated candidates are kept: a missing timestamp is not evidence of lateness. */
+function beforeFilter(before: number | undefined): (c: DecisionCandidate) => boolean {
+    if (before === undefined) return () => true;
+    return (c) => {
+        if (!c.timestamp) return true;
+        const at = Date.parse(c.timestamp);
+        return Number.isNaN(at) || at < before;
+    };
+}
+
 function requestedKind(argv: readonly string[]): { ok: true; kind: string | undefined } | { ok: false } {
     const kind = flagValue(argv, "--kind");
     if (kind !== undefined && !(kind in KIND_LABEL)) {
@@ -419,6 +467,8 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
     const project = flagValue(argv, "--project");
     const wanted = requestedKind(argv);
     if (!wanted.ok) return 2;
+    const scoped = requestedBefore(argv);
+    if (!scoped.ok) return 2;
     const limitRaw = flagValue(argv, "--limit");
     const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
 
@@ -430,10 +480,13 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
         return 2;
     }
 
-    const collected = await collectDecisions(archiveDir, project, sources);
+    const collected = (await collectDecisions(archiveDir, project, sources)).filter(beforeFilter(scoped.before));
     const all = wanted.kind ? collected.filter((c) => c.kind === wanted.kind) : collected;
+    // How selective each word of the question is, measured over the candidates
+    // actually being searched rather than assumed.
+    const weights = termWeights(all, terms);
     const ranked = all
-        .map((c) => ({ c, s: scoreAgainstQuery(c, terms) }))
+        .map((c) => ({ c, s: scoreAgainstQuery(c, terms, weights) }))
         .filter((x) => x.s > 0)
         .sort((a, b) => b.s - a.s || Date.parse(b.c.timestamp ?? "0") - Date.parse(a.c.timestamp ?? "0"));
 
@@ -463,7 +516,9 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     const asJson = argv.includes("--json");
     const sources = { transcripts: !argv.includes("--git-only"), git: !argv.includes("--no-git") };
 
-    let all = await collectDecisions(archiveDir, project, sources);
+    const scoped = requestedBefore(argv);
+    if (!scoped.ok) return 2;
+    let all = (await collectDecisions(archiveDir, project, sources)).filter(beforeFilter(scoped.before));
     if (kind) all = all.filter((c) => c.kind === kind);
     all.sort((a, b) => Date.parse(b.timestamp ?? "0") - Date.parse(a.timestamp ?? "0"));
     const shown = limit === 0 ? all : all.slice(0, limit);
