@@ -5,6 +5,7 @@ import {
     proseSegments,
     queryTerms,
     scoreAgainstQuery,
+    termWeights,
     type DecisionCandidate,
     type DecisionKind,
 } from "./decisions.js";
@@ -258,4 +259,67 @@ test("the tie-break cannot overturn a real score difference", () => {
         scoreAgainstQuery(strong, terms) > scoreAgainstQuery(weak, terms),
         `score must dominate the tie-break: ${scoreAgainstQuery(strong, terms)} vs ${scoreAgainstQuery(weak, terms)}`,
     );
+});
+
+test("a question about frequency reaches an answer that states a frequency", () => {
+    // "how often does the archive run" scored the real answer at zero and
+    // excluded it: the question says "often", the record says "hourly", and the
+    // two share no vocabulary at all. No amount of ranking reaches across that.
+    const answer = candidate("register hourly scheduled task, hidden and battery-safe", {
+        source: "git",
+        kind: "directive",
+        score: 3,
+    });
+    assert.ok(scoreAgainstQuery(answer, ["often"]) > 0, `"how often" must reach "hourly", got ${scoreAgainstQuery(answer, ["often"])}`);
+    assert.ok(scoreAgainstQuery(candidate("run the daily doctor at 09:00"), ["often"]) > 0, "and reach a daily cadence too");
+
+    // And it must stay a frequency question, not a wildcard.
+    assert.equal(scoreAgainstQuery(candidate("rename the column and backfill it"), ["often"]), 0, "unrelated text must not match");
+});
+
+test("a term matching most of the corpus counts for less than one that narrows it", () => {
+    // Measured on the real corpus for "how often does the archive run":
+    // run df=354, often df=94, archive df=14. The word deciding the ranking was
+    // the least informative one in the question, which is what put "run
+    // package:dir" and "yes run #1 past the red team" above the answer.
+    const corpus = [
+        ...Array.from({ length: 40 }, (_, i) => candidate(`run step ${i}`)),
+        candidate("archive the transcripts before parsing"),
+    ];
+    const terms = ["archive", "run"];
+    const weights = termWeights(corpus, terms);
+    assert.ok(
+        (weights.get("archive") ?? 0) > (weights.get("run") ?? 0),
+        `archive must outweigh run: ${weights.get("archive")} vs ${weights.get("run")}`,
+    );
+
+    // And it must change the order, not just the numbers: a higher-scored
+    // candidate matching only the common word has to lose to a lower-scored one
+    // matching the rare word.
+    const generic = candidate("run the thing", { score: 10 });
+    const specific = candidate("archive the thing", { score: 3 });
+    assert.ok(scoreAgainstQuery(generic, terms) > scoreAgainstQuery(specific, terms), "unweighted, the base score wins");
+    assert.ok(scoreAgainstQuery(specific, terms, weights) > scoreAgainstQuery(generic, terms, weights), "weighted, specificity wins");
+});
+
+test("an answer with no frequency in it cannot answer a frequency question", () => {
+    // With IDF alone, rank 1 for "how often does the archive run" was "build the
+    // archive job" — the most selective match in the question, and no answer at
+    // all to the word that makes it a question. The interrogative is not just
+    // another term to cover: it is the shape the answer has to have.
+    const terms = queryTerms("how often does the archive run");
+    const noCadence = candidate("build the archive job", { score: 10 });
+    const cadence = candidate("register hourly scheduled task, hidden and battery-safe", { source: "git", score: 3 });
+
+    assert.equal(scoreAgainstQuery(noCadence, terms), 0, "a selective match is still not an answer to 'how often'");
+    assert.ok(scoreAgainstQuery(cadence, terms) > 0, "and one that names the cadence is");
+
+    // The cadence must be in the decision itself, not its surroundings: the
+    // session title "Daily product ideas brainstorm" is not a statement about
+    // how often anything runs.
+    const titledDaily = candidate("build the archive job", { score: 10, sessionTitle: "Daily product ideas brainstorm" });
+    assert.equal(scoreAgainstQuery(titledDaily, terms), 0, "a session called Daily does not answer a frequency question");
+
+    // A query with no interrogative of this kind is unaffected.
+    assert.ok(scoreAgainstQuery(noCadence, queryTerms("the archive job")) > 0, "plain queries must not be narrowed");
 });

@@ -442,6 +442,75 @@ function containsWord(haystack: string, term: string): boolean {
 }
 
 /**
+ * Cadence vocabulary. A record of a scheduling decision never contains the word
+ * "often" — it says "hourly", or names the schedule.
+ */
+const CADENCE: readonly string[] = [
+    "hourly",
+    "daily",
+    "nightly",
+    "weekly",
+    "monthly",
+    "every hour",
+    "every day",
+    "per run",
+    "schedule",
+    "cron",
+];
+
+/**
+ * A question's vocabulary is not its answer's vocabulary.
+ *
+ * "How often does the archive run" scored the real answer — the commit
+ * `register hourly scheduled task, hidden and battery-safe` — at **zero**, and
+ * excluded it. Not a ranking failure: the question and the record share no word
+ * at all, and no ordering reaches across that. Measured across the corpus, no
+ * candidate contains both "archive" and an hour-word.
+ *
+ * So a small, deliberate mapping from interrogative to answer-shape, keyed on
+ * the question's word rather than the answer's. It is deterministic, it is
+ * listed here in full, and it stays narrow on purpose: a general synonym table
+ * is how a keyword search becomes an unfalsifiable one. This entry exists
+ * because a frequency question is the one case where the asker cannot be
+ * expected to guess the vocabulary — they are asking precisely because they do
+ * not know whether the answer is "hourly" or "nightly".
+ */
+const TERM_ALIASES: Readonly<Record<string, readonly string[]>> = {
+    often: CADENCE,
+    frequently: CADENCE,
+    frequency: CADENCE,
+    cadence: CADENCE,
+    interval: CADENCE,
+    schedule: CADENCE,
+};
+
+/** The term itself, plus any answer-vocabulary it stands in for. */
+function termForms(term: string): readonly string[] {
+    const aliases = TERM_ALIASES[term];
+    return aliases ? [term, ...aliases] : [term];
+}
+
+/** Present as a whole word, in any of the term's forms. */
+function matchesWord(haystack: string, term: string): boolean {
+    return termForms(term).some((form) => containsWord(haystack, form));
+}
+
+/** Present at all, in any of the term's forms. */
+function matchesLoosely(haystack: string, term: string): boolean {
+    return termForms(term).some((form) => haystack.includes(form));
+}
+
+/** Earliest position of any of the term's forms, or -1. */
+function firstIndexOf(haystack: string, term: string): number {
+    let earliest = -1;
+    for (const form of termForms(term)) {
+        const at = haystack.indexOf(form);
+        if (at >= 0 && (earliest < 0 || at < earliest)) earliest = at;
+    }
+    return earliest;
+}
+
+/**
  * A tie-break, bounded below half a point, so it separates candidates that are
  * otherwise level rather than reordering ones that are not.
  *
@@ -462,7 +531,7 @@ function containsWord(haystack: string, term: string): boolean {
 function focus(own: string, terms: readonly string[]): number {
     let earliest = Infinity;
     for (const term of terms) {
-        const at = own.indexOf(term);
+        const at = firstIndexOf(own, term);
         if (at >= 0 && at < earliest) earliest = at;
     }
     if (earliest === Infinity) return 0;
@@ -471,34 +540,134 @@ function focus(own: string, terms: readonly string[]): number {
     return ((upFront + brief) / 2) * 0.5;
 }
 
-export function scoreAgainstQuery(candidate: DecisionCandidate, terms: readonly string[]): number {
+/**
+ * The two tiers of text a query is matched against, kept in one place so that
+ * term weighting counts exactly what the scorer counts. Measuring frequency
+ * over a different surface than the one being searched is the drift that the
+ * dry-run bug was made of.
+ */
+function searchable(candidate: DecisionCandidate): { own: string; around: string } {
+    return {
+        own: candidate.text.toLowerCase(),
+        // Only the OPENING of the context counts. A long assistant turn mentions
+        // many things in passing — "thousands of teams" made a bare "yes" look
+        // like a decision about Microsoft Teams. A proposal states its subject
+        // up front.
+        around: `${(candidate.context ?? "").slice(0, 300)} ${candidate.sessionTitle ?? ""}`.toLowerCase(),
+    };
+}
+
+/**
+ * How much each query term narrows the corpus, as inverse document frequency
+ * scaled so the most selective term in the question weighs 1.
+ *
+ * Measured on the real corpus for "how often does the archive run": `run`
+ * appears in 354 candidates, `often` (with its cadence forms) in 94, `archive`
+ * in 14. Unweighted, every one of those was worth the same 8 points for a hit,
+ * so the ranking was decided by the least informative word in the question —
+ * which is how "yes run #1 past the red team" outranked the commit that
+ * actually set the cadence.
+ *
+ * Standard IDF, deliberately: it needs no synonym table, no tuning, and no
+ * judgement about which words matter, because the corpus answers that. A term
+ * present in everything weighs nothing, which is the correct answer rather than
+ * a convenient one.
+ */
+export function termWeights(candidates: readonly DecisionCandidate[], terms: readonly string[]): ReadonlyMap<string, number> {
+    const df = new Map<string, number>(terms.map((t) => [t, 0]));
+    for (const candidate of candidates) {
+        const { own, around } = searchable(candidate);
+        for (const term of terms) {
+            if (matchesLoosely(own, term) || matchesLoosely(around, term)) df.set(term, (df.get(term) ?? 0) + 1);
+        }
+    }
+
+    const total = candidates.length;
+    if (total === 0) return new Map(terms.map((t) => [t, 1]));
+
+    // Scaled against a FIXED reference, not against the most selective term in
+    // the question. Normalising by the maximum was a real regression: for the
+    // known-answer query "teams knowledge", `knowledge` appears in 6 candidates
+    // and `teams` in 31, so max-scaling ruled a turn matching only "knowledge"
+    // more relevant than "Never Teams." and took that eval from 12/12 to 11/12.
+    //
+    // The goal was never "rank by relative rarity" — it was "a word that matches
+    // everything counts for nothing". So anything appearing in under ~5% of the
+    // corpus is treated as fully selective, and only genuinely common words
+    // decay. Measured here: `run` 356/3251 (11%) → 0.74, while `teams`,
+    // `knowledge`, `archive` and the cadence forms all sit at 1.
+    const SELECTIVE_SHARE = 0.05;
+    const reference = Math.log(1 / SELECTIVE_SHARE);
+    return new Map(
+        terms.map((t) => {
+            const idf = Math.log((total + 1) / ((df.get(t) ?? 0) + 1));
+            return [t, Math.min(1, idf / reference)];
+        }),
+    );
+}
+
+export function scoreAgainstQuery(
+    candidate: DecisionCandidate,
+    terms: readonly string[],
+    weights?: ReadonlyMap<string, number>,
+): number {
     if (terms.length === 0) return candidate.score;
 
-    const own = candidate.text.toLowerCase();
-    // Only the OPENING of the context counts. A long assistant turn mentions many
-    // things in passing — "thousands of teams" made a bare "yes" look like a
-    // decision about Microsoft Teams. A proposal states its subject up front.
-    const around = `${(candidate.context ?? "").slice(0, 300)} ${candidate.sessionTitle ?? ""}`.toLowerCase();
+    const { own, around } = searchable(candidate);
+    const weightOf = (term: string): number => weights?.get(term) ?? 1;
 
-    let ownWords = 0;
-    let ownParts = 0;
-    let aroundHits = 0;
+    // An alias-bearing term is not one more word to cover — it is the shape the
+    // answer has to have. Ask "how often" and a decision containing no cadence
+    // is not a weaker answer, it is not an answer. Measured: with weighting but
+    // without this, rank 1 was "build the archive job", the most selective match
+    // in the question and silent on the only part that made it a question.
+    //
+    // Checked against the decision's OWN words, never its surroundings. A
+    // frequency is stated, not implied: allowing `around` to satisfy it kept
+    // "build the archive job" at rank 1, because the session it happened in is
+    // titled "Daily product ideas brainstorm" and `around` includes the session
+    // title. A conversation called "Daily" says nothing about how often anything
+    // runs.
+    //
+    // Narrow by construction: only the six keys in TERM_ALIASES trigger it, and a
+    // query without one of them is scored exactly as before. Returning nothing is
+    // an acceptable outcome here — this tool already prefers "either it was never
+    // settled, or it was settled somewhere this cannot see" to a confident
+    // irrelevance.
     for (const term of terms) {
-        if (own.includes(term)) {
-            if (containsWord(own, term)) ownWords++;
-            else ownParts++;
-        } else if (around.includes(term)) aroundHits++;
+        if (!(term in TERM_ALIASES)) continue;
+        if (!matchesLoosely(own, term)) return 0;
     }
-    const ownHits = ownWords + ownParts;
-    if (ownHits === 0 && aroundHits === 0) return 0;
 
-    const coverage = (ownHits + aroundHits) / terms.length;
+    // Weighted sums pay for the hit; plain counts decide coverage and the
+    // all-terms bonus, which are about *how much of the question* was answered
+    // rather than how selective its words were.
+    let wordWeight = 0;
+    let partWeight = 0;
+    let aroundWeight = 0;
+    let ownCount = 0;
+    let matchedCount = 0;
+    for (const term of terms) {
+        const w = weightOf(term);
+        if (matchesLoosely(own, term)) {
+            if (matchesWord(own, term)) wordWeight += w;
+            else partWeight += w;
+            ownCount++;
+            matchedCount++;
+        } else if (matchesLoosely(around, term)) {
+            aroundWeight += w;
+            matchedCount++;
+        }
+    }
+    if (matchedCount === 0) return 0;
+
+    const coverage = matchedCount / terms.length;
     return (
         candidate.score * coverage +
-        ownWords * 8 + // the decision named it
-        ownParts * 3 + // the letters are in there, inside something else
-        aroundHits * 1 + // something nearby said it
-        (ownHits === terms.length ? 10 : 0) +
+        wordWeight * 8 + // the decision named it
+        partWeight * 3 + // the letters are in there, inside something else
+        aroundWeight * 1 + // something nearby said it
+        (ownCount === terms.length ? 10 : 0) +
         focus(own, terms) // tie-break only, always below 0.5
     );
 }
