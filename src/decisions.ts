@@ -29,7 +29,7 @@ export interface DecisionCandidate {
      * ingestion was never the risk, publication is — and Jira content is already
      * in the archive incidentally, via MCP tool results in 329 transcripts.
      */
-    readonly source: "transcript" | "git" | "jira";
+    readonly source: "transcript" | "git" | "jira" | "docs";
     readonly kind: DecisionKind;
     /** The literal text that constitutes the decision. Never paraphrased. */
     readonly text: string;

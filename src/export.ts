@@ -33,7 +33,7 @@ export interface PublishedEntry {
  * Written before Jira exists as a source, deliberately. A deny added after the
  * fact protects nothing that already leaked.
  */
-export const NEVER_PUBLISH_SOURCES: ReadonlySet<string> = new Set(["jira"]);
+export const NEVER_PUBLISH_SOURCES: ReadonlySet<string> = new Set(["jira", "docs"]);
 
 /**
  * Ticket-key shaped text, e.g. PROJ-1234.

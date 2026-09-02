@@ -155,7 +155,7 @@ test("the allowlist is what the docs claim", () => {
 test("the deny list is what the docs claim", () => {
     // If this set grows, CONSTRAINTS.md #3 becomes wrong, so the two are pinned
     // to each other.
-    assert.deepEqual([...NEVER_PUBLISH_SOURCES], ["jira"]);
+    assert.deepEqual([...NEVER_PUBLISH_SOURCES], ["jira", "docs"]);
 });
 
 test("an empty export is refused rather than published", () => {
@@ -186,4 +186,21 @@ test("the withhold set is exactly what the page claims", () => {
     // The page states that only rejections are withheld. If that set grows, the
     // page's wording becomes false, so the two must be checked against each other.
     assert.deepEqual([...WITHHOLD_KINDS], ["rejection"]);
+});
+
+test("a docs-sourced candidate cannot reach a published page", () => {
+    // `docs` is denied at publication before any docs reader exists, which is
+    // the same order the Jira guard was built in and for the same reason: the
+    // repos discovered under the workspace root are not all mine. A client
+    // repo's README is readable locally and is not mine to publish.
+    const out = buildExport([candidate(), candidate({ source: "docs", text: "the archive runs hourly" })], 100);
+    assert.equal(out.entries.length, 1, "only the permitted source is published");
+    assert.ok(
+        out.denied.some((d) => d.source === "docs"),
+        `a docs candidate must be denied and counted, got ${JSON.stringify(out.denied)}`,
+    );
+    assert.ok(
+        !JSON.stringify(out).includes("the archive runs hourly"),
+        "and its text must not appear anywhere in the export, including the denial record",
+    );
 });
