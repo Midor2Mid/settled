@@ -1,0 +1,8 @@
+# Batch files must be CRLF on disk. cmd.exe resolves `call` and `goto` by byte
+# offset, and an LF-only .cmd makes those offsets wrong: the parser lands
+# mid-line and runs the tail as a command. That is not theoretical - on
+# 2026-09-04 an LF-only install-task.cmd mis-parsed its own header comments and
+# executed the `schtasks /Delete` line documented there, removing the
+# settled-doctor task it was supposed to install.
+*.cmd text eol=crlf
+*.vbs text eol=crlf
