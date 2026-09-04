@@ -155,7 +155,7 @@ test("the allowlist is what the docs claim", () => {
 test("the deny list is what the docs claim", () => {
     // If this set grows, CONSTRAINTS.md #3 becomes wrong, so the two are pinned
     // to each other.
-    assert.deepEqual([...NEVER_PUBLISH_SOURCES], ["jira", "docs"]);
+    assert.deepEqual([...NEVER_PUBLISH_SOURCES], ["jira", "docs", "chat"]);
 });
 
 test("an empty export is refused rather than published", () => {
@@ -203,4 +203,15 @@ test("a docs-sourced candidate cannot reach a published page", () => {
         !JSON.stringify(out).includes("the archive runs hourly"),
         "and its text must not appear anywhere in the export, including the denial record",
     );
+});
+
+test("a pasted chat thread is denied publication, before any chat reader is wired up", () => {
+    // Same discipline as the Jira case above, and for a stronger reason: a chat
+    // candidate's text was written by a colleague inside an employer's tenant,
+    // and attribution is the point of it. There is no version of publishing that
+    // which is a judgement call.
+    const out = buildExport([candidate(), candidate({ source: "chat", text: "cap the retry at three" })], 100);
+    assert.equal(out.entries.length, 1);
+    assert.equal(out.denied.length, 1);
+    assert.ok(!JSON.stringify(out.entries).includes("cap the retry"), "denied text must not appear anywhere in the output");
 });

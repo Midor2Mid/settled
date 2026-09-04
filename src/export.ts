@@ -32,8 +32,14 @@ export interface PublishedEntry {
  *
  * Written before Jira exists as a source, deliberately. A deny added after the
  * fact protects nothing that already leaked.
+ *
+ * `chat` joins it on 2026-09-04 on the same terms, before any chat reader is
+ * wired to anything. A pasted thread is the only source here whose text was
+ * written by other people, inside an employer's tenant, and whose whole value is
+ * who said it - so it is the one source where publication is not a judgement
+ * call.
  */
-export const NEVER_PUBLISH_SOURCES: ReadonlySet<string> = new Set(["jira", "docs"]);
+export const NEVER_PUBLISH_SOURCES: ReadonlySet<string> = new Set(["jira", "docs", "chat"]);
 
 /**
  * Ticket-key shaped text, e.g. PROJ-1234.
