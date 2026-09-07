@@ -276,6 +276,9 @@ export async function findGitDecisions(options: GitOptions = {}): Promise<Decisi
                     source: "git",
                     kind: "directive",
                     text: withoutTypePrefix(commit.subject),
+                    // Nothing is narrowed for git: a subject is already the whole
+                    // of what it says, so citation and haystack are one text.
+                    searchText: withoutTypePrefix(commit.subject),
                     // The scope, when the author gave one: searchable provenance,
                     // not words anybody spoke.
                     context: scope,
@@ -293,6 +296,7 @@ export async function findGitDecisions(options: GitOptions = {}): Promise<Decisi
                     source: "git",
                     kind: conclusion.kind,
                     text: conclusion.text,
+                    searchText: conclusion.text,
                     // The subject is genuine context here, unlike the transcript case:
                     // a commit body is always about its own subject.
                     context: [scope, withoutTypePrefix(commit.subject)].filter(Boolean).join(": ") || null,

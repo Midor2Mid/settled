@@ -34,6 +34,24 @@ export interface DecisionCandidate {
     readonly kind: DecisionKind;
     /** The literal text that constitutes the decision. Never paraphrased. */
     readonly text: string;
+    /**
+     * The text ranking searches. Never displayed.
+     *
+     * These were one field until 2026-09-07, and separating them is what made the
+     * truncation fix safe. Citing the operative sentence instead of the turn's
+     * opening is strictly better for a reader - but `text` was also the scoring
+     * surface, so shortening it concentrated query terms and reshuffled the
+     * ranking. Measured: the natural-phrasing eval fell 8/8 -> 7/8, and the query
+     * "should we build the archiver first" was answered by two copies of a code
+     * fragment reading "Run `npm run build` first." - a 26-character citation
+     * whose term density beat the real answer, which was still present, correctly
+     * cited as "build the archive job", at a higher raw score.
+     *
+     * So a citation may narrow; the haystack may not. This holds whatever the
+     * display becomes, and it is why `text` can be trusted as evidence without
+     * that trust costing recall.
+     */
+    readonly searchText: string;
     /** What it was a decision *about* — the preceding assistant turn, if any. */
     readonly context: string | null;
     readonly score: number;
@@ -282,6 +300,51 @@ function collapse(text: string, max: number): string {
     return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
+/** How much of a turn a citation may carry. */
+const CITATION_CHARS = 400;
+
+/**
+ * The sentence to cite for a turn too long to quote whole.
+ *
+ * `collapse(text, 400)` on its own cites the OPENING 400 characters, which is
+ * right only when the decision is stated up front. When it is not, the result is
+ * worse than a miss: a confident, well-formed citation of a real turn that stops
+ * before the thing it was cited for, and nothing in the output says so.
+ *
+ * Measured by running both versions over one corpus, because the first attempt
+ * compared runs three days apart and the archiver had grown the corpus in
+ * between - the +266 candidates that looked like an effect of the fix were
+ * entirely that growth. Controlled, on 4,180 candidates: **607 of 1,273
+ * transcript citations (47.7%) were truncated, now 2 (0.2%)**. 605 citations
+ * changed and every one got shorter; the candidate count is identical, because
+ * this changes what a candidate quotes and never which candidates exist. Most
+ * were directives, which genuinely do state themselves first - so that number is
+ * exposure rather than breakage - but the failure was demonstrated on a real
+ * shape by `chat.probe.test.ts`.
+ *
+ * So: segment the turn and quote the sentence that justifies the match. Later
+ * matches win, because a conclusion tends to come last - the same reasoning the
+ * assistant path already records ("a conclusion can sit thousands of characters
+ * into a turn"). Only the rule that produced this candidate is considered, so the
+ * citation can never disagree with the `kind` beside it; since kinds map
+ * one-to-one onto rules today, that reduces to "the last matching sentence".
+ *
+ * Returns null when segmentation finds nothing to quote - a single sentence
+ * longer than `proseSegments`' 400-character ceiling is the case that does this,
+ * and the caller then falls back to the opening. That fallback is pinned by a
+ * test rather than left as a surprise: it is the old behaviour, and the old
+ * behaviour is the bug.
+ */
+function citedSegment(text: string, rule: Rule): string | null {
+    let winner: string | null = null;
+    for (const segment of proseSegments(text)) {
+        if (rule.maxChars !== undefined && segment.length > rule.maxChars) continue;
+        if (!rule.pattern.test(segment)) continue;
+        winner = segment;
+    }
+    return winner;
+}
+
 /**
  * The assistant turn a human reply is responding to. Walks back past tool
  * traffic, which is the 94% of intervening turns that carry no proposal.
@@ -361,7 +424,10 @@ export function findDecisions(session: Session): DecisionCandidate[] {
                 out.push({
                     source: "transcript",
                     kind: "recorded",
-                    text: collapse(conclusion.text, 400),
+                    text: collapse(conclusion.text, CITATION_CHARS),
+                    // The sentence IS the candidate here, so there is no wider
+                    // text to search - unchanged from before the split.
+                    searchText: collapse(conclusion.text, CITATION_CHARS),
                     context: null, // the sentence IS the claim; surrounding prose would mislead
                     score: conclusion.weight,
                     timestamp: turn.timestamp,
@@ -377,12 +443,14 @@ export function findDecisions(session: Session): DecisionCandidate[] {
         // Short turns: match the opening, since a brief decision states itself up front.
         const head = text.slice(0, 600);
 
-        let best: { kind: DecisionKind; weight: number } | null = null;
+        // The winning rule is kept whole, not reduced to its kind and weight: the
+        // citation below needs its pattern to find which sentence justified the match.
+        let best: Rule | null = null;
         for (const rule of RULES) {
             if (rule.role !== turn.role) continue;
             if (rule.maxChars !== undefined && text.length > rule.maxChars) continue;
             if (!rule.pattern.test(head)) continue;
-            if (!best || rule.weight > best.weight) best = { kind: rule.kind, weight: rule.weight };
+            if (!best || rule.weight > best.weight) best = rule;
         }
         if (!best) continue;
 
@@ -401,7 +469,15 @@ export function findDecisions(session: Session): DecisionCandidate[] {
         out.push({
             source: "transcript",
             kind: best.kind,
-            text: collapse(text, 400),
+            // Whole turn when it fits; otherwise the sentence carrying the match,
+            // falling back to the opening only when segmentation finds nothing.
+            text:
+                text.length <= CITATION_CHARS
+                    ? collapse(text, CITATION_CHARS)
+                    : collapse(citedSegment(text, best) ?? text, CITATION_CHARS),
+            // Exactly what `text` was before the citation was narrowed, so
+            // ranking is bit-identical to its pre-fix behaviour.
+            searchText: collapse(text, CITATION_CHARS),
             context: keepContext ? collapse(proposal!.text, 260) : null,
             score,
             timestamp: turn.timestamp,
@@ -549,7 +625,10 @@ function focus(own: string, terms: readonly string[]): number {
  */
 function searchable(candidate: DecisionCandidate): { own: string; around: string } {
     return {
-        own: candidate.text.toLowerCase(),
+        // searchText, never text: see the field's own comment. Ranking reads the
+        // widest text the candidate came from, so narrowing a citation for a
+        // reader can never narrow what the query can find.
+        own: candidate.searchText.toLowerCase(),
         // Only the OPENING of the context counts. A long assistant turn mentions
         // many things in passing — "thousands of teams" made a bare "yes" look
         // like a decision about Microsoft Teams. A proposal states its subject

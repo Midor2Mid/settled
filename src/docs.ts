@@ -235,6 +235,9 @@ export async function findDocsDecisions(options: DocsOptions = {}): Promise<Deci
                     source: "docs",
                     kind: f.kind,
                     text: f.text,
+                    // A doc finding is already a single row or sentence; there is
+                    // no wider text it was cut from.
+                    searchText: f.text,
                     context: f.context,
                     score: f.weight,
                     // A row states its own date; otherwise the line's own blame date.

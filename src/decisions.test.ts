@@ -161,6 +161,9 @@ const candidate = (text: string, over: Partial<DecisionCandidate> = {}): Decisio
     source: "transcript",
     kind: "constraint",
     text,
+    // Defaults to `text`, so a case that says nothing about ranking surfaces
+    // behaves as it did when the two were one field. Override to test the split.
+    searchText: text,
     context: null,
     score: 5,
     timestamp: "2026-08-24T11:38:00.000Z",
@@ -322,4 +325,57 @@ test("an answer with no frequency in it cannot answer a frequency question", () 
 
     // A query with no interrogative of this kind is unaffected.
     assert.ok(scoreAgainstQuery(noCadence, queryTerms("the archive job")) > 0, "plain queries must not be narrowed");
+});
+
+/**
+ * Citation of long turns. Added 2026-09-07 with the truncation fix.
+ *
+ * The bug: a candidate's text was `collapse(text, 400)`, the OPENING of the
+ * turn. That is right only when the decision is stated first. When it is not,
+ * the log carried 400 characters of reasoning, an ellipsis, and no decision -
+ * a well-formed citation of a real turn that omits the thing it was cited for.
+ * Found by `chat.probe.test.ts`; measured at 531 of 1,157 transcript candidates
+ * truncated at the time of the fix.
+ */
+const LEAD =
+    "I have been going back and forth on how the retry should behave when the gateway is the thing " +
+    "that is failing rather than the network, because the two look identical from our side and the " +
+    "logs do not distinguish them at all. Everything upstream assumes a transient fault, which is " +
+    "why the current code just loops, and that assumption is the part I now think is wrong here. ";
+
+test("a long turn is cited by the sentence that matched, not by its opening", () => {
+    const text = `${LEAD}Never retry more than three times.`;
+    assert.ok(text.length > 400, "fixture must exceed the citation limit to exercise this");
+    const [c] = findDecisions(session([turn("human", text)]));
+    assert.equal(c?.kind, "constraint");
+    assert.equal(c?.text, "Never retry more than three times.");
+});
+
+test("the latest matching sentence wins, because a conclusion comes last", () => {
+    // Two sentences match the same rule. The opening one is reasoning about a
+    // constraint; the closing one is the constraint. Citing the first would
+    // reproduce the bug in a turn short enough to look fine.
+    const text = `${LEAD}We should avoid a flat delay. Never retry more than three times.`;
+    const [c] = findDecisions(session([turn("human", text)]));
+    assert.equal(c?.text, "Never retry more than three times.");
+});
+
+test("a turn inside the limit is still quoted whole", () => {
+    // The fix must not change short turns - they are the structural signal the
+    // extractor is built on, and every recorded eval number depends on them.
+    const [c] = findDecisions(session([turn("human", "never use Teams as a source")]));
+    assert.equal(c?.text, "never use Teams as a source");
+});
+
+test("a long turn with no quotable sentence falls back to the opening, visibly", () => {
+    // The one case the fix cannot improve: `proseSegments` drops any sentence
+    // over 400 characters, so a single 500-character sentence yields nothing to
+    // quote and the citation reverts to the old truncated opening. Pinned rather
+    // than left as a surprise - this is the old behaviour, and the old behaviour
+    // is the bug, so it should be visible if it ever becomes common.
+    const oneSentence = `never ${"a".repeat(500)}`;
+    assert.equal(proseSegments(oneSentence).length, 0, "no segment should be quotable");
+    const [c] = findDecisions(session([turn("human", oneSentence)]));
+    assert.equal(c?.kind, "constraint");
+    assert.ok(c!.text.endsWith("…"), "falls back to a visibly truncated opening");
 });

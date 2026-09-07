@@ -143,7 +143,15 @@ export function buildExport(candidates: readonly DecisionCandidate[], corpusTota
         // The reason is deliberately generic and never names the offending key:
         // this whole result is serialised onto the published page, so quoting the
         // key here would publish the thing being denied.
-        if (forbiddenTicketKeys(c.text).length > 0) {
+        //
+        // Scans BOTH surfaces, and that is not belt-and-braces. When the citation
+        // narrowed to the operative sentence on 2026-09-07, scanning `text` alone
+        // silently weakened this guard: a turn reading "ACME-3043 is blocking, so
+        // never retry more than three times" cites only the second clause, and the
+        // key it came from would have stopped being visible to the check. A guard
+        // that a display change can quietly narrow is not a guard. Publication is
+        // decided on the widest text the candidate carries, whatever is shown.
+        if (forbiddenTicketKeys(`${c.text} ${c.searchText}`).length > 0) {
             denied.push({ reason: "text contains a ticket key", source: c.source });
             continue;
         }

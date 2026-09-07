@@ -116,10 +116,11 @@ function candidates(mapping: ChatRoleMapping) {
 const cited = (mapping: ChatRoleMapping): string[] =>
     EXPECTED.filter((e) => candidates(mapping).some((c) => e.must.test(c.text))).map((e) => e.id);
 
-test("PROBE: all-human cites 3 of 5 decisions", () => {
-    // Recorded 2026-09-04. D3 and D4 are the two misses, for unrelated reasons -
-    // see the two tests below, which are the actual findings.
-    assert.deepEqual(cited("all-human"), ["D1", "D2", "D5"]);
+test("PROBE: all-human cites 4 of 5 decisions", () => {
+    // 3 of 5 when first recorded on 2026-09-04; 4 of 5 once the truncation the
+    // probe found was fixed the same day - see the test below. D4 is the one
+    // remaining miss, and it is a vocabulary gap rather than a structural one.
+    assert.deepEqual(cited("all-human"), ["D1", "D2", "D3", "D5"]);
 });
 
 test("PROBE: others-as-assistant cites none of them", () => {
@@ -133,24 +134,28 @@ test("PROBE: others-as-assistant cites none of them", () => {
     assert.deepEqual(cited("others-as-assistant"), []);
 });
 
-test("FINDING: the long message IS extracted, and the citation stops before the decision", () => {
-    // The most important result here, and the one neither prediction saw.
+test("FIXED: the long message is cited by its operative sentence, not its opening", () => {
+    // This test is the reason the probe was worth running, and it has been
+    // inverted rather than deleted so the history stays legible.
     //
-    // D3 is not missed. `findDecisions` matches Dan's message as a `constraint`
-    // (on "avoid"/"rather than"/"instead of") and emits it as a candidate. But
-    // the emitted text is `collapse(text, 400)`, and the message is 541
-    // characters with the operative sentence LAST - so what lands in the log is
-    // 400 characters of reasoning, an ellipsis, and no decision.
+    // As first recorded: D3 was not missed. `findDecisions` matched the message
+    // as a `constraint` (on "avoid"/"rather than"/"instead of") and emitted it -
+    // but `collapse(text, 400)` on a 541-character message whose operative
+    // sentence came LAST put 400 characters of reasoning and an ellipsis in the
+    // log, with no decision in it. Worse than a miss, because a miss is visible.
     //
-    // That is worse than a miss. A miss is visible; this produces a confident,
-    // well-formed citation of a real message that omits the thing it was cited
-    // for. The reader has no way to tell from the output that the sentence they
-    // needed was two clauses further on.
-    const c = candidates("all-human");
-    const dan = c.find((x) => /push back on the backoff/i.test(x.text));
-    assert.ok(dan, "the long message should be extracted at all");
-    assert.ok(dan.text.endsWith("…"), "and it should be visibly truncated");
-    assert.equal(/exponential backoff starting at 5 seconds/i.test(dan.text), false, "past the decision");
+    // Now the citation is the sentence that justified the match. Note what it
+    // costs: the fixture wraps that sentence across a line break after "We
+    // should", and `proseSegments` splits per line before it splits per
+    // sentence, so the quote begins at "use exponential backoff". Still the
+    // decision, and still verbatim - but a sentence broken mid-way by a newline
+    // is quoted from the break. That is a known edge of segmentation, shared
+    // with the assistant path, and not something this fix changed.
+    const dan = candidates("all-human").find((x) => /exponential backoff/i.test(x.text));
+    assert.ok(dan, "the decision sentence should be the citation");
+    assert.equal(dan.kind, "constraint");
+    assert.match(dan.text, /exponential backoff starting at 5 seconds instead of a flat 30\./);
+    assert.equal(dan.text.endsWith("…"), false, "and it should not be truncated at all");
 });
 
 test("FINDING: 'fine' is not an approval word, so D4 is not extracted at all", () => {

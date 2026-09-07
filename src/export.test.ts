@@ -16,6 +16,7 @@ function candidate(over: Partial<DecisionCandidate> = {}): DecisionCandidate {
         source: "transcript",
         kind: "directive",
         text: `decision ${n}`,
+        searchText: `decision ${n}`,
         context: null,
         score: 5,
         timestamp: `2026-08-24T0${(n % 9) + 1}:00:00+07:00`,
@@ -214,4 +215,25 @@ test("a pasted chat thread is denied publication, before any chat reader is wire
     assert.equal(out.entries.length, 1);
     assert.equal(out.denied.length, 1);
     assert.ok(!JSON.stringify(out.entries).includes("cap the retry"), "denied text must not appear anywhere in the output");
+});
+
+test("a ticket key outside the citation still denies publication", () => {
+    // The regression this prevents is a consequence of narrowing citations
+    // (2026-09-07): the reader sees only the operative sentence, so a key that
+    // sat elsewhere in the same turn is no longer in `text`. If the backstop
+    // scanned only what is displayed, the key would publish. It scans the widest
+    // surface instead, so a display change can never loosen publication.
+    const out = buildExport(
+        [
+            candidate(),
+            candidate({
+                text: "never retry more than three times",
+                searchText: "ACME-3043 is blocking, so never retry more than three times",
+            }),
+        ],
+        100,
+    );
+    assert.equal(out.entries.length, 1);
+    assert.equal(out.denied.length, 1);
+    assert.ok(!JSON.stringify(out.entries).includes("never retry"), "the narrowed citation must not publish either");
 });
