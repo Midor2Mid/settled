@@ -379,3 +379,47 @@ test("a long turn with no quotable sentence falls back to the opening, visibly",
     assert.equal(c?.kind, "constraint");
     assert.ok(c!.text.endsWith("…"), "falls back to a visibly truncated opening");
 });
+
+/**
+ * The approval vocabulary, widened 2026-09-08.
+ *
+ * "fine, exponential from 5s" is a plain approval and matched nothing. Found by
+ * `chat.probe.test.ts`, whose thread was written before the extractor was
+ * pointed at it - and worth knowing where it was NOT found: running both
+ * versions over the 1.4 GB archive produced **zero new candidates**, because no
+ * turn in it begins with "fine". That delta is the authoritative measurement:
+ * same corpus, same reader, only the rule changed.
+ *
+ * A crude grep alongside it suggests why - leading "ok" appears on the order of
+ * 700 times and "yes" a few dozen, while "sure", "agreed" and "right", all
+ * already in this rule, appear never. Those counts are a lower bound only, since
+ * the grep sees string-valued content and not turns stored as block arrays, so
+ * treat the ranking as indicative and the zero as measured. The register of this
+ * corpus is one person instructing an AI; "fine" is how people talk to each
+ * other, which is the chat source, not this one.
+ */
+test("fine is an approval", () => {
+    assert.deepEqual(kindsFor("fine, exponential from 5s"), ["approval"]);
+    assert.deepEqual(kindsFor("fine"), ["approval"]);
+    assert.deepEqual(kindsFor("fair enough, go with the second one"), ["approval"]);
+});
+
+test("a caveat outranks the concession in front of it", () => {
+    // "fine, but ..." is a rejection of the thing it is qualifying, and rejection
+    // outranks approval on purpose. Before `fine` was an approval word neither
+    // rule claimed this shape; afterwards the approval rule would have claimed it
+    // alone, filing a pushback as agreement - the worst possible misread.
+    assert.deepEqual(kindsFor("fine, but can we do it next sprint instead"), ["rejection"]);
+    assert.deepEqual(kindsFor("ok, but I would rather use the other approach"), ["rejection"]);
+});
+
+test("fine only counts at the start of a turn, and never before a hyphen", () => {
+    // The anchor keeps the common uses out: "works fine" is a status report, not
+    // a decision. The hyphen guard is separate - \b sits happily before "-", so
+    // the bare word matched "fine-grained locking is the way", filing a technical
+    // opinion as approval of whatever preceded it.
+    assert.deepEqual(kindsFor("works fine on my machine"), []);
+    assert.deepEqual(kindsFor("that runs fine now"), []);
+    assert.deepEqual(kindsFor("fine-grained locking is the way"), []);
+    assert.deepEqual(kindsFor("fine-tune the weights"), []);
+});

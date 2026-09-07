@@ -99,7 +99,19 @@ const RULES: readonly Rule[] = [
         kind: "approval",
         role: "human",
         weight: 4,
-        pattern: /^\s*(yes|yep|yeah|ok(ay)?|sure|approved?|agreed?|go ahead|proceed|ship it|lgtm|correct|right|exactly|do that|that one)\b/i,
+        // `fine` and `fair enough` added 2026-09-08, from a gap `chat.probe.test.ts`
+        // found by scoring a thread written before the extractor was pointed at it:
+        // "fine, exponential from 5s" is a plain approval in workplace English and
+        // matched nothing. The anchor is what makes widening safe - only a LEADING
+        // "fine" counts, so "works fine" and "that runs fine" are untouched. A
+        // caveated "fine, but ..." is claimed by the soft-rejection rule below at
+        // weight 6, because the caveat is the decision, not the concession.
+        pattern:
+            // `fine(?!-)` rather than `fine`: \b sits happily before a hyphen, so
+            // the bare form matched "fine-grained locking is the way" - a
+            // technical opinion filed as an approval of whatever came before it.
+            // Same for fine-tune and fine-tuning, which a dev types often.
+            /^\s*(yes|yep|yeah|ok(ay)?|sure|fine(?!-)|fair enough|approved?|agreed?|go ahead|proceed|ship it|lgtm|correct|right|exactly|do that|that one)\b/i,
     },
     // Constraints are the most valuable kind to preserve — they explain why an
     // obvious-looking option was not taken, which is the thing nobody records.
@@ -144,6 +156,12 @@ const RULES: readonly Rule[] = [
                 /\bthink again\b/,
                 // soft rejection: concedes, then asks for change
                 /\b(seems?|looks?|feels?|sounds?) (ok|okay|fine|good|better|nice)\b.{0,40}\b(but|however|though)\b/,
+                // The same shape without a "seems"/"looks" in front of it. Needed
+                // once `fine` became an approval word: "fine, but can we do X
+                // instead" would otherwise be filed as approval of the very thing
+                // it qualifies. Anchored, so only a leading concession counts - a
+                // "but" deep in a long turn is ordinary prose, not a rejection.
+                /^\s*(ok(ay)?|fine|sure|right|yes)\b.{0,40}\b(but|however|though)\b/,
                 /\b(instead of|rather than) (this|that|it)\b/,
             ]
                 .map((r) => r.source)

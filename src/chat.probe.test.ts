@@ -116,11 +116,18 @@ function candidates(mapping: ChatRoleMapping) {
 const cited = (mapping: ChatRoleMapping): string[] =>
     EXPECTED.filter((e) => candidates(mapping).some((c) => e.must.test(c.text))).map((e) => e.id);
 
-test("PROBE: all-human cites 4 of 5 decisions", () => {
-    // 3 of 5 when first recorded on 2026-09-04; 4 of 5 once the truncation the
-    // probe found was fixed the same day - see the test below. D4 is the one
-    // remaining miss, and it is a vocabulary gap rather than a structural one.
-    assert.deepEqual(cited("all-human"), ["D1", "D2", "D3", "D5"]);
+test("PROBE: all-human cites all 5 decisions", () => {
+    // The number this probe has carried, in order: 3 of 5 when first recorded
+    // 2026-09-04, then 4 of 5 once the truncation it found was fixed, then 5 of 5
+    // on 2026-09-08 when "fine" joined the approval vocabulary. Both fixes came
+    // out of this fixture, which is the whole argument for writing the expected
+    // answers down before running anything.
+    //
+    // What 5 of 5 does NOT mean: that a chat source is ready. It means the
+    // extractor can reach every decision in a thread when every speaker is mapped
+    // to `human`. The register problem below is untouched, and the mapping itself
+    // is still a choice with no good answer.
+    assert.deepEqual(cited("all-human"), ["D1", "D2", "D3", "D4", "D5"]);
 });
 
 test("PROBE: others-as-assistant cites none of them", () => {
@@ -158,17 +165,25 @@ test("FIXED: the long message is cited by its operative sentence, not its openin
     assert.equal(dan.text.endsWith("…"), false, "and it should not be truncated at all");
 });
 
-test("FINDING: 'fine' is not an approval word, so D4 is not extracted at all", () => {
-    // The approval rule reads `^\s*(yes|yep|yeah|ok|sure|approved?|agreed?|go
-    // ahead|proceed|ship it|lgtm|correct|right|exactly|do that|that one)\b`.
-    // "fine, exponential from 5s" is a plain approval in workplace English and
-    // matches nothing. Unlike the truncation above this one is a clean miss -
-    // cheap to fix, and cheap only because the probe named it.
-    const c = candidates("all-human");
-    assert.equal(
-        c.some((x) => /exponential from 5s/i.test(x.text)),
-        false,
-    );
+test("FIXED: 'fine' is an approval word now, so D4 is cited", () => {
+    // As first recorded: the approval rule read `^\s*(yes|yep|yeah|ok|sure|
+    // approved?|agreed?|go ahead|proceed|ship it|lgtm|correct|right|exactly|do
+    // that|that one)\b`, and "fine, exponential from 5s" - a plain approval in
+    // workplace English - matched nothing. Fixed 2026-09-08 by adding `fine(?!-)`
+    // and `fair enough`.
+    //
+    // The part worth remembering is where the fix showed up and where it did not.
+    // Running both versions over the 1.4 GB archive produced ZERO new candidates -
+    // same corpus, same reader, only the rule changed - because no turn in it
+    // begins with "fine". A rough grep suggests the register: leading "ok" in the
+    // hundreds, "yes" a few dozen, "sure"/"agreed"/"right" never, though those
+    // counts are a lower bound and only the zero is measured. This corpus is one
+    // person instructing an AI; "fine" is how people talk to each other. So the
+    // fix is real, safe, and inert until a chat source exists - an argument for
+    // that source rather than against the fix.
+    const d4 = candidates("all-human").find((x) => /exponential from 5s/i.test(x.text));
+    assert.ok(d4, "D4 should now be cited");
+    assert.equal(d4.kind, "approval");
 });
 
 test("FINDING: prose mining is tuned to Claude's register, not a colleague's", () => {
