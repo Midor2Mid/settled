@@ -110,7 +110,10 @@ function candidates(mapping: ChatRoleMapping) {
         me: mapping === "others-as-assistant" ? "Alice Nguyen" : undefined,
         date: "2026-09-04",
     });
-    return findDecisions(session);
+    // Declares what it is reading. Two things follow from `source: "chat"`: the
+    // candidates land in NEVER_PUBLISH_SOURCES, and long human turns get
+    // plain-register prose mining, which transcripts must not have.
+    return findDecisions(session, { source: "chat", minePlainProse: true });
 }
 
 const cited = (mapping: ChatRoleMapping): string[] =>
@@ -186,7 +189,7 @@ test("FIXED: 'fine' is an approval word now, so D4 is cited", () => {
     assert.equal(d4.kind, "approval");
 });
 
-test("FINDING: prose mining is tuned to Claude's register, not a colleague's", () => {
+test("STILL TRUE, deliberately: the ASSISTANT path is tuned to Claude's register", () => {
     // Why `others-as-assistant` could not rescue D3 either. `CONCLUSION_PATTERNS`
     // looks for decisions that announce themselves - "my call:", "verdict:",
     // "decided:", "never X", "I'd go with", "we're going with", "the answer is",
@@ -194,9 +197,23 @@ test("FINDING: prose mining is tuned to Claude's register, not a colleague's", (
     // "We should use exponential backoff starting at 5 seconds instead of a flat
     // 30." is how a person writes, and matches none of them.
     //
-    // This is the deepest of the three findings: the half of the extractor built
+    // This was the deepest of the three findings: the half of the extractor built
     // for long-form reasoning was tuned on a corpus of one author, and that
     // author is a model.
+    //
+    // Resolved 2026-09-08, and NOT by widening these patterns - the assertion
+    // below still holds and should. Two candidate fixes were measured against the
+    // real archive and both cost more than the gap: widening
+    // CONCLUSION_PATTERNS reopens the flood the 2026-08-24 decision closed
+    // (~1,460 long assistant turns per 400 transcripts), and letting human turns
+    // match past the opening 600 characters mines pasted code - twelve of twelve
+    // sampled long human turns were diffs, matching inside code comments, on
+    // turns up to 120,283 characters.
+    //
+    // So plain register lives in PLAIN_CONCLUSION_PATTERNS, applied only to long
+    // HUMAN turns and only when a caller passes `minePlainProse` - see the tests
+    // in decisions.test.ts. The assistant path is unchanged, because for the
+    // author it actually reads it was never wrong.
     const dan = candidates("others-as-assistant").filter((x) => /backoff/i.test(x.text));
     assert.deepEqual(dan, []);
 });

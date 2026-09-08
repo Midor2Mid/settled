@@ -423,3 +423,85 @@ test("fine only counts at the start of a turn, and never before a hyphen", () =>
     assert.deepEqual(kindsFor("fine-grained locking is the way"), []);
     assert.deepEqual(kindsFor("fine-tune the weights"), []);
 });
+
+/**
+ * The register problem, fixed for chat only (2026-09-08).
+ *
+ * `CONCLUSION_PATTERNS` recognises decisions that announce themselves - "my
+ * call:", "verdict:", "decided:", "I'd go with". That is the register of the
+ * only author the assistant path has ever read, which on this corpus is Claude.
+ * A colleague writes "We should use exponential backoff instead of a flat 30",
+ * which matches none of it.
+ *
+ * Two obvious fixes were measured against the real archive and both are worse
+ * than the gap, which is why this one is scoped to `chat`:
+ *
+ *   - Widening CONCLUSION_PATTERNS reopens the noise bug the 2026-08-24 decision
+ *     closed. The assistant path runs on ~1,460 long turns per 400 transcripts.
+ *   - Letting human turns match past the opening 600 characters floods worse.
+ *     515 of 1,018 human turns exceed 600 characters and 312 carry plain-register
+ *     phrasing only past that mark - but twelve sampled at random were twelve
+ *     PASTED CODE DIFFS, matching inside code comments, on turns up to 120,283
+ *     characters. The head gate is what keeps pasted files out of the log.
+ *
+ * A long human turn in a transcript is a paste. In a chat it is someone talking.
+ * That difference is the whole justification for `minePlainProse`.
+ */
+const LONG_SPEECH = [
+    "The overnight batch finished at 04:12 today, which is roughly forty minutes later than last",
+    "week, and the window closes at 05:00. Ops raised it because the reconciliation step now",
+    "overlaps the start of the morning feed, and when those two run together the shared connection",
+    "pool saturates. That happened twice in August and both times it cleared on its own, so nobody",
+    "wrote it up. This week the volume is higher because of the promotion, so the margin is thinner",
+    "than usual. I pulled the timings for the last fourteen days and the trend is steadily worse",
+    "each day. The same pattern showed up on the staging box last Thursday, and the on-call notes",
+    "from that night line up with what we saw here. We should move the cutover to Saturday morning.",
+].join("\n");
+
+test("the fixture really does isolate the register path", () => {
+    // Proof rather than eyeballing: the decision sits past the 600-character head
+    // gate, and nothing rule-shaped precedes it, so with mining off this turn
+    // yields nothing at all. If a future rule starts matching the preamble this
+    // test fails and says so, instead of the register test passing for the wrong
+    // reason.
+    assert.ok(LONG_SPEECH.indexOf("We should move") > 600, "the decision must sit past the head gate");
+    assert.deepEqual(findDecisions(session([turn("human", LONG_SPEECH)])), []);
+});
+
+test("a chat source mines plain-register conclusions out of a long human turn", () => {
+    const found = findDecisions(session([turn("human", LONG_SPEECH)]), {
+        source: "chat",
+        minePlainProse: true,
+    });
+    assert.equal(found.length, 1);
+    assert.equal(found[0]?.text, "We should move the cutover to Saturday morning.");
+    assert.equal(found[0]?.kind, "recorded");
+    assert.equal(found[0]?.source, "chat");
+});
+
+test("a transcript never gets plain-register mining, whatever the turn looks like", () => {
+    // The measurement above is the reason. Enabling this for transcripts would
+    // mine code comments out of pasted diffs and attribute them to the person who
+    // pasted them, as decisions they made.
+    assert.deepEqual(findDecisions(session([turn("human", LONG_SPEECH)]), { source: "transcript" }), []);
+});
+
+test("plain mining never displaces what the rules already found", () => {
+    // Additive, not a replacement: a long chat turn that the rules DO match must
+    // keep the rule candidate, with its kind and its structural score. Mining
+    // instead of matching would have cost the probe its constraint on D3.
+    //
+    // The constraint goes FIRST on purpose. Appending it instead produced only
+    // the `recorded` candidate, and the reason is the head gate: rules test the
+    // opening 600 characters, so a sentence after that is invisible to them no
+    // matter how decisive it reads. That is the same gate the measurement above
+    // says to keep, and it is worth seeing it bite in a test.
+    const text = `Do not ship it on a Friday.\n${LONG_SPEECH}`;
+    const found = findDecisions(session([turn("human", text)]), { source: "chat", minePlainProse: true });
+    const kinds = found.map((c) => c.kind).sort();
+    assert.deepEqual(kinds, ["constraint", "recorded"]);
+    assert.ok(
+        found.some((c) => c.text === "We should move the cutover to Saturday morning."),
+        "the plain conclusion survives alongside the rule match",
+    );
+});

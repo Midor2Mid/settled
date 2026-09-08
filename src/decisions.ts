@@ -247,6 +247,49 @@ const RULES: readonly Rule[] = [
  * a decision by virtue of having been given; an assistant's sentence is only a
  * decision when it explicitly concludes. Anything softer is proposal or analysis.
  */
+/**
+ * Conclusions as a PERSON writes them, for sources whose turns are speech.
+ *
+ * `CONCLUSION_PATTERNS` below is not general-purpose, and the probe named why:
+ * it recognises decisions that announce themselves - "my call:", "verdict:",
+ * "decided:", "I'd go with" - which is the register of the only author it has
+ * ever read. On this corpus the assistant is Claude. "We should use exponential
+ * backoff starting at 5 seconds instead of a flat 30." is how a colleague writes
+ * and matches none of it.
+ *
+ * These patterns are deliberately NOT added there, and the measurement is the
+ * reason. Two candidate fixes were tested against the real archive and both are
+ * worse than the gap:
+ *
+ * - Widening `CONCLUSION_PATTERNS` reopens the bug the 2026-08-24 decision
+ *   closed: the assistant path runs on 1,460 long turns per 400 transcripts, and
+ *   plain modal phrasing is ordinary Claude prose. That decision capped
+ *   conclusions at two per turn precisely so one essay could not flood the log.
+ * - Letting human turns match past the opening 600 characters floods worse. In
+ *   400 transcripts, 515 of 1,018 human turns exceed 600 characters, and 312 of
+ *   those carry plain-register phrasing only past that mark - but sampling twelve
+ *   of them found twelve **pasted code diffs**, matching inside code comments
+ *   ("rather than blocking the save", "rather than the first value seen"), on
+ *   turns up to 120,283 characters. The head gate is not a bug; it is what keeps
+ *   pasted files out, and a long human turn here is a paste, not speech.
+ *
+ * So the register gap is real, and real only where a long turn is genuinely
+ * someone talking - which is `chat`. Enabled by `minePlainProse`, off for every
+ * source that reads a transcript.
+ *
+ * Weights sit below the self-announcing forms on purpose: an explicit "my call:"
+ * should still outrank an inferred "we should".
+ */
+const PLAIN_CONCLUSION_PATTERNS: readonly { readonly re: RegExp; readonly weight: number }[] = [
+    { re: /\b(we|i) (decided|agreed|settled on)\b/i, weight: 5 },
+    { re: /\bthe plan is\b|\bplan is to\b/i, weight: 4 },
+    { re: /\bwe (should|ought to|will|need to)\b/i, weight: 4 },
+    { re: /\bi'?d (rather|prefer|suggest|say)\b/i, weight: 4 },
+    { re: /\b(go|going|stick|sticking) with\b/i, weight: 4 },
+    { re: /\blet'?s\b/i, weight: 3 },
+    { re: /\bno need to\b|\bnot worth\b/i, weight: 3 },
+];
+
 const CONCLUSION_PATTERNS: readonly { readonly re: RegExp; readonly weight: number }[] = [
     { re: /\bmy call\b\s*[:—–-]/i, weight: 6 },
     { re: /\bmy (recommendation|pick|vote|answer)\b\s*[:—–-]/i, weight: 6 },
@@ -294,11 +337,14 @@ export function proseSegments(text: string): string[] {
  * Used for long assistant turns and for git commit bodies, which are the same
  * shape: mostly narrative, occasionally one sentence that decides something.
  */
-export function proseConclusions(text: string): { text: string; weight: number }[] {
+export function proseConclusions(
+    text: string,
+    patterns: readonly { readonly re: RegExp; readonly weight: number }[] = CONCLUSION_PATTERNS,
+): { text: string; weight: number }[] {
     const found: { text: string; weight: number }[] = [];
     for (const segment of proseSegments(text)) {
         let best = 0;
-        for (const { re, weight } of CONCLUSION_PATTERNS) {
+        for (const { re, weight } of patterns) {
             if (re.test(segment) && weight > best) best = weight;
         }
         if (best > 0) found.push({ text: segment.replace(/\*\*/g, ""), weight: best });
@@ -417,7 +463,28 @@ function contextIsPlausible(decisionText: string, proposalText: string, kind: De
     return shared >= 2 && shared / decisionWords.size >= 0.5;
 }
 
-export function findDecisions(session: Session): DecisionCandidate[] {
+export interface ExtractOptions {
+    /**
+     * What this session is. Stamped onto every candidate, and it decides
+     * publication: `chat` is in `NEVER_PUBLISH_SOURCES`, so getting this wrong is
+     * not cosmetic. It defaulted to "transcript" for every caller until
+     * 2026-09-08, which meant pasted chat was labelled as a transcript and the
+     * publication deny written for it could never fire.
+     */
+    readonly source?: DecisionCandidate["source"];
+    /**
+     * Segment long HUMAN turns and mine them for plain-register conclusions.
+     *
+     * Only true for sources whose turns are speech - see
+     * PLAIN_CONCLUSION_PATTERNS for the measurement that keeps it off for
+     * transcripts, where a long human turn is a pasted file.
+     */
+    readonly minePlainProse?: boolean;
+}
+
+export function findDecisions(session: Session, options: ExtractOptions = {}): DecisionCandidate[] {
+    const source = options.source ?? "transcript";
+    const minePlainProse = options.minePlainProse ?? false;
     const out: DecisionCandidate[] = [];
     const turns = session.turns;
 
@@ -440,7 +507,7 @@ export function findDecisions(session: Session): DecisionCandidate[] {
         if (turn.role === "assistant" && text.length > SHORT_TURN_CHARS) {
             for (const conclusion of proseConclusions(text)) {
                 out.push({
-                    source: "transcript",
+                    source,
                     kind: "recorded",
                     text: collapse(conclusion.text, CITATION_CHARS),
                     // The sentence IS the candidate here, so there is no wider
@@ -458,6 +525,43 @@ export function findDecisions(session: Session): DecisionCandidate[] {
             continue;
         }
 
+        // Plain-register conclusions inside a long human turn, for sources whose
+        // turns are speech. Computed BEFORE the rule gate below, because that gate
+        // early-returns when nothing matches the opening 600 characters - which is
+        // precisely the register case: a message that decides something in its
+        // last sentence and says nothing rule-shaped before it.
+        //
+        // Additive rather than a replacement, and a test pins why: the probe's
+        // long message is already found by the constraint rule, and its decision
+        // sentence is line-wrapped such that "We should" lands in a fragment too
+        // short to survive segmentation. Handing long human turns to prose mining
+        // *instead* of the rules would lose it.
+        const plain =
+            minePlainProse && turn.role === "human" && text.length > SHORT_TURN_CHARS
+                ? proseConclusions(text, PLAIN_CONCLUSION_PATTERNS)
+                : [];
+
+        /** Emit the plain conclusions, minus one the rule path has already cited. */
+        const pushPlain = (alreadyCited: string | null): void => {
+            for (const conclusion of plain) {
+                const cited = collapse(conclusion.text, CITATION_CHARS);
+                if (cited === alreadyCited) continue;
+                out.push({
+                    source,
+                    kind: "recorded",
+                    text: cited,
+                    searchText: cited,
+                    context: null, // the sentence IS the claim
+                    score: conclusion.weight,
+                    timestamp: turn.timestamp,
+                    sessionId: session.id,
+                    sessionTitle: session.title ?? session.agentName,
+                    projectSlug: session.projectSlug,
+                    turnIndex: i,
+                });
+            }
+        };
+
         // Short turns: match the opening, since a brief decision states itself up front.
         const head = text.slice(0, 600);
 
@@ -470,7 +574,10 @@ export function findDecisions(session: Session): DecisionCandidate[] {
             if (!rule.pattern.test(head)) continue;
             if (!best || rule.weight > best.weight) best = rule;
         }
-        if (!best) continue;
+        if (!best) {
+            pushPlain(null);
+            continue;
+        }
 
         let score = best.weight;
 
@@ -484,15 +591,17 @@ export function findDecisions(session: Session): DecisionCandidate[] {
 
         const keepContext = proposal !== null && contextIsPlausible(text, proposal.text, best.kind);
 
+        // Whole turn when it fits; otherwise the sentence carrying the match,
+        // falling back to the opening only when segmentation finds nothing.
+        const citation =
+            text.length <= CITATION_CHARS
+                ? collapse(text, CITATION_CHARS)
+                : collapse(citedSegment(text, best) ?? text, CITATION_CHARS);
+
         out.push({
-            source: "transcript",
+            source,
             kind: best.kind,
-            // Whole turn when it fits; otherwise the sentence carrying the match,
-            // falling back to the opening only when segmentation finds nothing.
-            text:
-                text.length <= CITATION_CHARS
-                    ? collapse(text, CITATION_CHARS)
-                    : collapse(citedSegment(text, best) ?? text, CITATION_CHARS),
+            text: citation,
             // Exactly what `text` was before the citation was narrowed, so
             // ranking is bit-identical to its pre-fix behaviour.
             searchText: collapse(text, CITATION_CHARS),
@@ -504,6 +613,10 @@ export function findDecisions(session: Session): DecisionCandidate[] {
             projectSlug: session.projectSlug,
             turnIndex: i,
         });
+
+        // Any other decision in the same message. Skips the sentence just cited,
+        // so a turn the rules already found does not appear twice.
+        pushPlain(citation);
     }
 
     return out;
