@@ -6,6 +6,7 @@ import { listTranscriptFiles, readSession, type Session, type TurnRole } from ".
 import { findDecisions, queryTerms, scoreAgainstQuery, termWeights, type DecisionCandidate } from "./decisions.js";
 import { findGitDecisions } from "./git.js";
 import { findDocsDecisions } from "./docs.js";
+import { parseChatThread, type ChatRoleMapping } from "./chat.js";
 import { checkHealth, type Status } from "./health.js";
 
 const USAGE = `settled — answers "was this decided, and where?"
@@ -16,6 +17,8 @@ Usage:
   settled show <id-prefix> [opts]  Print one session's conversation
   settled ask "<question>"         Was this decided, and where?
   settled decisions [options]      Every decision candidate, newest first
+  settled ingest-thread [options]  Read a pasted chat thread on stdin and answer
+                                   questions about it. Stores nothing.
   settled doctor [options]         Is the archiver healthy? Exits non-zero if not
 
 Common options:
@@ -55,6 +58,32 @@ ask / decisions options:
   --context         Show what each decision was a reply to.
   --markdown        Emit a citable Markdown log instead of terminal output.
   --json            Emit the candidates as JSON, for generating a page from.
+
+ingest-thread options:
+  --ask "<q>"       Rank the thread against a question. Without it, list every
+                    candidate the thread contains.
+  --mapping <m>     all-human (default) or others-as-assistant. Chat has no
+                    assistant, so all-human is almost always right; the other
+                    mapping scores 0 of 5 on the probe fixture and is kept only
+                    so that number stays on record.
+  --me <name>       Your display name, exactly as it appears in the paste.
+                    Required by others-as-assistant, ignored by all-human.
+  --date <date>     Anchor the clock times, e.g. 2026-09-09. Teams pastes carry
+                    a time but no day; without this, timestamps stay empty.
+  --limit <n>       How many to show (with --ask: 8, otherwise 40). 0 for all.
+  --kind <k>        As above.
+  --context         Show what each decision was a reply to.
+
+  Nothing is stored, deliberately: a folder of saved threads is the supply-push
+  landfill this tool exists not to be. Nothing is published either — chat is
+  denied in NEVER_PUBLISH_SOURCES, so --markdown is refused here. Those are
+  other people's words, in someone else's tenant.
+
+  Paste shapes it reads:
+    Alice Nguyen / 10:32 AM / message   (name line, time line, body)
+    Alice Nguyen<TAB>10:32 AM           (name and time on one line)
+    [10:32 AM] Alice Nguyen: message    (inline)
+  It refuses a paste it cannot read rather than reporting an empty thread.
 
 Extraction is deterministic and citation-first: every line is literal text from
 a transcript, so it can be wrong but never invented. It finds candidates; you
@@ -619,6 +648,8 @@ async function main(): Promise<number> {
             return cmdAsk(argv.slice(1));
         case "decisions":
             return cmdDecisions(argv.slice(1));
+        case "ingest-thread":
+            return cmdIngestThread(argv.slice(1));
         case "doctor":
             return cmdDoctor(argv.slice(1));
         default:
@@ -626,6 +657,145 @@ async function main(): Promise<number> {
             console.log(USAGE);
             return 2;
     }
+}
+
+
+/**
+ * Read a pasted chat thread on stdin and answer questions about it.
+ *
+ * **Nothing is stored.** That is a constraint, not an omission: `CONSTRAINTS.md`
+ * #2 is "pull, not push - produced when someone asks a blocking question, never
+ * accumulated for a hypothetical future reader", and a folder of saved threads
+ * is the landfill that constraint exists to prevent. Paste in, answer out, the
+ * process exits and the thread is gone.
+ *
+ * It also never publishes. Chat candidates are in `NEVER_PUBLISH_SOURCES`
+ * because a pasted thread is the one source whose words were written by other
+ * people, inside an employer's tenant, and whose whole value is who said them -
+ * so `--markdown` is refused here rather than quietly emitting a document that
+ * says "extracted from archived Claude Code transcripts".
+ *
+ * Why a paste and not the Graph API: reading Teams needs tenant-admin consent, a
+ * Microsoft-reviewed request form and per-message billing (`CONSTRAINTS.md` #3).
+ * A paste needs nobody, which is the only reason this can be put in front of a
+ * colleague at all.
+ */
+async function readStdin(): Promise<string> {
+    if (process.stdin.isTTY) return "";
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+    return Buffer.concat(chunks).toString("utf8");
+}
+
+const MAPPINGS: readonly ChatRoleMapping[] = ["all-human", "others-as-assistant"];
+
+/**
+ * A chat candidate, with the speaker on the citation line.
+ *
+ * `printCandidate` renders a session id and a project slug, which for a pasted
+ * thread are "????????" and "chat" - noise standing where the only citation that
+ * matters should be. Who said it is the whole value of a chat source, and it was
+ * the one thing the probe could not carry: `DecisionCandidate` has no speaker
+ * field, and prefixing the name into `text` broke four rules that anchor on `^`,
+ * taking the probe from 4 decisions to 1.
+ *
+ * The command does not need the field. It still holds the parsed thread, and
+ * `turnIndex` indexes straight into it, so attribution is resolved here at the
+ * point of display and the evidence stays verbatim.
+ */
+function printChatCandidate(c: DecisionCandidate, speaker: string | undefined, withContext: boolean): void {
+    const when = c.timestamp ? localStamp(c.timestamp) : "(no time)";
+    console.log(`${when}  ${KIND_LABEL[c.kind] ?? c.kind}  ${c.text}`);
+    if (withContext && c.context) console.log(`${" ".repeat(18)}  ↳ on: ${c.context}`);
+    console.log(`${" ".repeat(18)}  · ${speaker ?? "unattributed"}, in the pasted thread`);
+    console.log("");
+}
+
+async function cmdIngestThread(argv: readonly string[]): Promise<number> {
+    if (argv.includes("--markdown")) {
+        console.error("Error: a pasted thread is never published. --markdown is not available here.");
+        console.error("Chat is denied in NEVER_PUBLISH_SOURCES: those are other people's words, in someone else's tenant.");
+        return 2;
+    }
+
+    const mappingRaw = flagValue(argv, "--mapping") ?? "all-human";
+    if (!MAPPINGS.includes(mappingRaw as ChatRoleMapping)) {
+        console.error(`Error: --mapping must be one of ${MAPPINGS.join(" | ")}, got "${mappingRaw}".`);
+        return 2;
+    }
+    const mapping = mappingRaw as ChatRoleMapping;
+    const wanted = requestedKind(argv);
+    if (!wanted.ok) return 2;
+
+    const raw = await readStdin();
+    if (raw.trim().length === 0) {
+        console.error("Error: nothing on stdin. Paste a thread into this command, e.g.");
+        console.error("  settled ingest-thread < thread.txt");
+        console.error('  Get-Clipboard | settled ingest-thread --ask "what did we agree about retries"');
+        return 2;
+    }
+
+    let thread;
+    try {
+        thread = parseChatThread(raw, {
+            mapping,
+            me: flagValue(argv, "--me"),
+            date: flagValue(argv, "--date"),
+        });
+    } catch (err) {
+        // The parser's messages name what it expected and what arrived. A paste
+        // that read as zero messages must never look like a thread with no
+        // decisions in it.
+        console.error(`Error: ${(err as Error).message}`);
+        return 2;
+    }
+
+    const found = findDecisions(thread.session, { source: "chat", minePlainProse: true });
+    const all = wanted.kind ? found.filter((c) => c.kind === wanted.kind) : found;
+
+    // Printed before any answer, so a mis-parse is obvious at a glance rather
+    // than being read as "this thread decided nothing".
+    console.log(`${thread.messages.length} messages from ${thread.speakers.join(", ")} — ${all.length} decision candidates`);
+    console.log("");
+
+    const question = flagValue(argv, "--ask");
+    const limitRaw = flagValue(argv, "--limit");
+    const withContext = argv.includes("--context");
+
+    if (question === undefined) {
+        const limit = limitRaw === undefined ? 40 : Number.parseInt(limitRaw, 10);
+        if (all.length === 0) {
+            console.log("Nothing decision-shaped in this thread.");
+            return 1;
+        }
+        for (const c of limit === 0 ? all : all.slice(0, limit))
+            printChatCandidate(c, thread.messages[c.turnIndex]?.speaker, withContext);
+        return 0;
+    }
+
+    const terms = queryTerms(question);
+    if (terms.length === 0) {
+        console.error("Error: no searchable words in that question.");
+        return 2;
+    }
+    const weights = termWeights(all, terms);
+    const ranked = all
+        .map((c) => ({ c, s: scoreAgainstQuery(c, terms, weights) }))
+        .filter((x) => x.s > 0)
+        .sort((a, b) => b.s - a.s || Date.parse(b.c.timestamp ?? "0") - Date.parse(a.c.timestamp ?? "0"));
+
+    if (ranked.length === 0) {
+        console.log(`Nothing in this thread decided "${question}".`);
+        console.log("That is an answer: the thread may not be where it was settled.");
+        return 1;
+    }
+    const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
+    console.log(`"${question}" — ${ranked.length} of ${all.length} candidates match`);
+    console.log("");
+    for (const { c } of limit === 0 ? ranked : ranked.slice(0, limit))
+        printChatCandidate(c, thread.messages[c.turnIndex]?.speaker, true);
+    if (limit !== 0 && ranked.length > limit) console.log(`…${ranked.length - limit} more. --limit 0 for all.`);
+    return 0;
 }
 
 main().then(

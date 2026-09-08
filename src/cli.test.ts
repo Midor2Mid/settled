@@ -127,3 +127,84 @@ test("--before excludes the cutoff day in local time, the time the output is pri
     assert.ok(dates.length > 0, "the query must still return something");
     for (const d of dates) assert.ok(d < cutoff, `--before ${cutoff} must exclude a line printed as ${d}`);
 });
+
+/**
+ * `ingest-thread`: a pasted chat thread, answered and then forgotten.
+ *
+ * The command exists because reading Teams properly needs a tenant admin, a
+ * Microsoft-reviewed request form and per-message billing (CONSTRAINTS.md #3),
+ * while a paste needs nobody. Two of its properties are constraints rather than
+ * behaviour, so they are tested rather than trusted: it stores nothing, and it
+ * publishes nothing.
+ */
+const THREAD_PASTE = [
+    "Alice Nguyen",
+    "9:03 AM",
+    "the payment callback retry is unlimited and it hammered UAT overnight",
+    "",
+    "Bao Tran",
+    "9:08 AM",
+    "ok let's cap it at 3 attempts with a 30 second backoff",
+    "",
+    "Bao Tran",
+    "9:31 AM",
+    "one more thing - do not deploy this to PROD on Friday, UAT only until Monday",
+].join("\n");
+
+/** Runs the CLI with text on stdin. Resolves on any exit code; a miss exits 1. */
+function runWithStdin(args: readonly string[], stdin: string): Promise<{ code: number; out: string; err: string }> {
+    return new Promise((resolve, reject) => {
+        const child = execFile("node", [CLI, ...args]);
+        let out = "";
+        let err = "";
+        child.stdout?.on("data", (d) => (out += d));
+        child.stderr?.on("data", (d) => (err += d));
+        child.on("error", reject);
+        child.on("close", (code) => resolve({ code: code ?? 0, out, err }));
+        child.stdin?.end(stdin);
+    });
+}
+
+test("ingest-thread answers a question about a pasted thread, with the speaker", async () => {
+    const { code, out } = await runWithStdin(["ingest-thread", "--date", "2026-09-09", "--ask", "how many attempts"], THREAD_PASTE);
+    assert.equal(code, 0);
+    assert.match(out, /cap it at 3 attempts/, "the decision itself");
+    assert.match(out, /Bao Tran, in the pasted thread/, "who said it - the whole value of a chat source");
+});
+
+test("ingest-thread reports the speakers it parsed, so a mis-parse is visible", async () => {
+    const { out } = await runWithStdin(["ingest-thread"], THREAD_PASTE);
+    assert.match(out, /3 messages from Alice Nguyen, Bao Tran/);
+});
+
+test("ingest-thread refuses to publish, because chat is other people's words", async () => {
+    // NEVER_PUBLISH_SOURCES denies chat structurally; this is the same rule at
+    // the command's edge, so nobody can get a citable document out of a paste.
+    const { code, err } = await runWithStdin(["ingest-thread", "--markdown"], THREAD_PASTE);
+    assert.equal(code, 2);
+    assert.match(err, /never published/);
+});
+
+test("ingest-thread refuses a paste it cannot read rather than reporting an empty thread", async () => {
+    const { code, err } = await runWithStdin(["ingest-thread"], "just some prose\nwith no speakers at all\n");
+    assert.equal(code, 2);
+    assert.match(err, /could not find any speaker/);
+    assert.match(err, /What arrived instead/, "and it shows what it got, so the fix is obvious");
+});
+
+test("ingest-thread says so when the thread does not answer the question", async () => {
+    const { code, out } = await runWithStdin(["ingest-thread", "--ask", "who owns the mobile app"], THREAD_PASTE);
+    assert.equal(code, 1, "a miss is a non-zero exit, like ask");
+    assert.match(out, /Nothing in this thread decided/);
+});
+
+test("ingest-thread stores nothing", async () => {
+    // The constraint, not a detail. CONSTRAINTS.md #2 is "pull, not push - never
+    // accumulated for a hypothetical future reader", and a folder of saved
+    // threads is exactly the landfill it exists to prevent.
+    const store = resolveArchiveDir(undefined);
+    const before = await fs.readdir(path.dirname(store)).catch(() => [] as string[]);
+    await runWithStdin(["ingest-thread", "--ask", "how many attempts"], THREAD_PASTE);
+    const after = await fs.readdir(path.dirname(store)).catch(() => [] as string[]);
+    assert.deepEqual(after.sort(), before.sort(), "a pasted thread must leave nothing behind");
+});

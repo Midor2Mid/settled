@@ -139,6 +139,51 @@ Two things had to be right before any of that worked, and both were invisible:
 
 And commit bodies are hard-wrapped at ~72 characters while chat prose is not, so line-based segmenting sliced sentences mid-clause into fragments like *"a Go repository returns structure instead of"*. Bodies are unwrapped into paragraphs first; bullet lines are left alone, because there the break *is* the boundary.
 
+### `settled ingest-thread`
+
+The one Teams-shaped thing that needs nobody's permission. Reading Teams properly
+means tenant-admin consent, a Microsoft-reviewed request form and per-message
+billing (`CONSTRAINTS.md` #3); a paste means none of that, which is the only
+reason this can be put in front of a colleague at all.
+
+```
+Get-Clipboard | settled ingest-thread --date 2026-09-09 --ask "how many attempts"
+settled ingest-thread < thread.txt          # every candidate in the thread
+```
+
+```
+3 messages from Alice Nguyen, Bao Tran — 2 decision candidates
+
+"how many attempts" — 1 of 2 candidates match
+
+2026-09-09 09:08  ok'd  ok let's cap it at 3 attempts with a 30 second backoff
+                    · Bao Tran, in the pasted thread
+```
+
+Who said it is the whole value of a chat source, and it is the one thing the
+extractor could not carry: `DecisionCandidate` has no speaker field, and
+prefixing the name into the evidence broke four rules that anchor on `^` - it
+took the probe from four decisions found to one. The command still holds the
+parsed thread and `turnIndex` indexes into it, so attribution is resolved at the
+point of display and the quote stays verbatim.
+
+**It stores nothing, and that is a constraint rather than an omission.**
+Constraint #2 is "pull, not push - never accumulated for a hypothetical future
+reader", and a folder of saved threads is precisely the landfill it exists to
+prevent. Paste in, answer out, the process exits. **It publishes nothing
+either**: chat is denied in `NEVER_PUBLISH_SOURCES`, so `--markdown` is refused
+here rather than quietly emitting a document. Those are other people's words,
+inside someone else's tenant. Both properties are tested, not trusted.
+
+Long messages in a chat get sentence-level mining that transcripts deliberately
+do not, because a long human turn in a transcript is a **paste** and in a chat it
+is someone talking - twelve of twelve long human turns sampled from the archive
+were code diffs. See the 2026-09-08 rows in `ROADMAP.md`.
+
+Known edges, none of them hidden: term matching is literal, so asking about
+"retries" finds nothing when the decision says "attempts"; and a Teams paste
+carries a time but no date, so `--date` is needed for timestamps.
+
 ### `settled doctor`
 
 The archiver is the only component whose failure is unrecoverable — everything else can be rebuilt from the corpus, but a transcript missed while retention deletes it is gone. On 2026-08-25 that stopped being hypothetical: asked what happened to a product deleted in June, the tool correctly returned nothing, because the transcripts were pruned before archiving existed.
