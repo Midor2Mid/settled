@@ -9,7 +9,7 @@ import { findDocsDecisions } from "./docs.js";
 import { parseChatThread, type ChatRoleMapping } from "./chat.js";
 import { checkHealth, type Status } from "./health.js";
 
-const USAGE = `settled — answers "was this decided, and where?"
+const USAGE = `settled - answers "was this decided, and where?"
 
 Usage:
   settled archive [options]        Copy Claude Code transcripts somewhere durable
@@ -75,7 +75,7 @@ ingest-thread options:
   --context         Show what each decision was a reply to.
 
   Nothing is stored, deliberately: a folder of saved threads is the supply-push
-  landfill this tool exists not to be. Nothing is published either — chat is
+  landfill this tool exists not to be. Nothing is published either - chat is
   denied in NEVER_PUBLISH_SOURCES, so --markdown is refused here. Those are
   other people's words, in someone else's tenant.
 
@@ -144,13 +144,13 @@ async function cmdArchive(argv: readonly string[]): Promise<number> {
 
     const roots = resolveSourceRoots(sourceDir);
     console.log(`source  ${roots.claudeDir}`);
-    console.log(`archive ${destDir}${dryRun ? "  (dry run — nothing will be written)" : ""}`);
+    console.log(`archive ${destDir}${dryRun ? "  (dry run - nothing will be written)" : ""}`);
     console.log("");
 
     const r = await runArchive({ destDir, sourceDir, dryRun, verbose, includeFileHistory });
 
     console.log("");
-    console.log(`scanned ${r.scanned} files — copied ${r.copied}, unchanged ${r.skipped}, failed ${r.failed}`);
+    console.log(`scanned ${r.scanned} files - copied ${r.copied}, unchanged ${r.skipped}, failed ${r.failed}`);
     console.log(`${dryRun ? "would copy" : "copied"} ${formatBytes(r.bytesCopied)}`);
     if (!dryRun) console.log(`archive now holds ${formatBytes(r.archiveBytesTotal)}`);
 
@@ -324,7 +324,7 @@ async function cmdShow(argv: readonly string[]): Promise<number> {
     console.log(`file     ${s.filePath}`);
     if (sidechains.length > 0) {
         const totals = sidechains.reduce((n, c) => n + c.turns.length, 0);
-        console.log(`sidechns ${sidechains.length} subagent transcript(s), ${totals} turns — see --sidechains on "settled sessions"`);
+        console.log(`sidechns ${sidechains.length} subagent transcript(s), ${totals} turns - see --sidechains on "settled sessions"`);
     }
     for (const a of s.artifacts) console.log(`artifact ${a.title ?? "(untitled)"}  ${a.url ?? ""}`);
     console.log("");
@@ -481,7 +481,7 @@ function printMarkdown(candidates: readonly DecisionCandidate[], heading: string
     console.log(`# ${heading}`);
     console.log("");
     console.log(
-        `Extracted from archived Claude Code transcripts. Every entry is literal text from a session, with a citation — run \`settled show <id>\` to read the surrounding conversation.`,
+        `Extracted from archived Claude Code transcripts. Every entry is literal text from a session, with a citation - run \`settled show <id>\` to read the surrounding conversation.`,
     );
     console.log("");
     let lastDay = "";
@@ -493,7 +493,7 @@ function printMarkdown(candidates: readonly DecisionCandidate[], heading: string
             lastDay = day;
         }
         const time = c.timestamp ? localStamp(c.timestamp).slice(11) : "--:--";
-        console.log(`- **${time}** — ${c.text}`);
+        console.log(`- **${time}** - ${c.text}`);
         if (c.context) console.log(`  - *on:* ${c.context}`);
         console.log(`  - \`${(c.sessionId ?? "").slice(0, 8)}\` · ${c.sessionTitle ?? "(untitled)"} · ${c.projectSlug}`);
     }
@@ -542,7 +542,7 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
         return 1;
     }
 
-    console.log(`"${query}" — ${ranked.length} of ${all.length} candidates match`);
+    console.log(`"${query}" - ${ranked.length} of ${all.length} candidates match`);
     console.log("");
     for (const { c } of limit === 0 ? ranked : ranked.slice(0, limit)) printCandidate(c, true);
     if (limit !== 0 && ranked.length > limit) console.log(`…${ranked.length - limit} more. --limit 0 for all.`);
@@ -594,7 +594,7 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     }
 
     if (markdown) {
-        printMarkdown(shown, `Decision log${project ? ` — ${project}` : ""}`);
+        printMarkdown(shown, `Decision log${project ? ` - ${project}` : ""}`);
         return 0;
     }
 
@@ -619,7 +619,7 @@ async function cmdDoctor(argv: readonly string[]): Promise<number> {
     // Exit codes exist so this can be scheduled and its silence trusted. A health
     // check that always exits 0 is the thing this project keeps finding.
     if (report.worst === "fail") {
-        console.log("UNHEALTHY — the archive is the only copy of anything retention has already deleted.");
+        console.log("UNHEALTHY - the archive is the only copy of anything retention has already deleted.");
         return 1;
     }
     if (report.worst === "warn") {
@@ -755,7 +755,7 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
 
     // Printed before any answer, so a mis-parse is obvious at a glance rather
     // than being read as "this thread decided nothing".
-    console.log(`${thread.messages.length} messages from ${thread.speakers.join(", ")} — ${all.length} decision candidates`);
+    console.log(`${thread.messages.length} messages from ${thread.speakers.join(", ")} - ${all.length} decision candidates`);
     console.log("");
 
     const question = flagValue(argv, "--ask");
@@ -790,7 +790,7 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
         return 1;
     }
     const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
-    console.log(`"${question}" — ${ranked.length} of ${all.length} candidates match`);
+    console.log(`"${question}" - ${ranked.length} of ${all.length} candidates match`);
     console.log("");
     for (const { c } of limit === 0 ? ranked : ranked.slice(0, limit))
         printChatCandidate(c, thread.messages[c.turnIndex]?.speaker, true);

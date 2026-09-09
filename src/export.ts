@@ -210,7 +210,7 @@ export interface SanityVerdict {
  */
 export function checkSanity(next: ExportResult, previousEntryCount: number | null): SanityVerdict {
     if (next.entries.length === 0) {
-        return { ok: false, reason: "produced zero entries — refusing to blank the published page" };
+        return { ok: false, reason: "produced zero entries - refusing to blank the published page" };
     }
     if (previousEntryCount !== null && previousEntryCount > 0 && next.entries.length < previousEntryCount / 2) {
         return {

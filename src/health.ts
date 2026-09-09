@@ -100,14 +100,14 @@ export async function checkHealth(archiveDir: string, sourceDir?: string, now: D
         await fs.stat(path.join(archiveDir, "projects"));
         add("archive exists", "ok", archiveDir);
     } catch {
-        add("archive exists", "fail", `no projects/ under ${archiveDir} — nothing has ever been archived here`);
+        add("archive exists", "fail", `no projects/ under ${archiveDir} - nothing has ever been archived here`);
     }
 
     // 2. Is the source still where we think? Claude Code could move it, and the
     //    archiver would keep succeeding while copying nothing.
     const sourceCount = await countTranscripts(path.join(roots.claudeDir, "projects"));
     if (sourceCount === 0) {
-        add("source reachable", "fail", `no transcripts under ${roots.claudeDir}/projects — moved, renamed, or emptied`);
+        add("source reachable", "fail", `no transcripts under ${roots.claudeDir}/projects - moved, renamed, or emptied`);
     } else {
         add("source reachable", "ok", `${sourceCount} transcripts under ${roots.claudeDir}`);
     }
@@ -115,7 +115,7 @@ export async function checkHealth(archiveDir: string, sourceDir?: string, now: D
     // 3. Has it run recently? This is the check that catches the scheduled task
     //    being disabled, deleted, or silently failing to fire.
     if (!last?.startedAt) {
-        add("ran recently", "fail", "no run records at all — the scheduled task has never completed");
+        add("ran recently", "fail", "no run records at all - the scheduled task has never completed");
     } else {
         const hours = (now.getTime() - Date.parse(last.startedAt)) / 3_600_000;
         const detail = `last run ${hours.toFixed(1)}h ago (${last.startedAt})`;
@@ -134,7 +134,7 @@ export async function checkHealth(archiveDir: string, sourceDir?: string, now: D
     const archivedCount = await countTranscripts(path.join(archiveDir, "projects"));
     const missing = sourceCount - archivedCount;
     if (sourceCount === 0) {
-        add("coverage", "warn", "cannot compare — no source transcripts found");
+        add("coverage", "warn", "cannot compare - no source transcripts found");
     } else if (missing > 0) {
         add("coverage", "warn", `${missing} source transcripts not yet in the archive (normal briefly after a new session starts)`);
     } else {
