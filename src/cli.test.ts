@@ -208,3 +208,33 @@ test("ingest-thread stores nothing", async () => {
     const after = await fs.readdir(path.dirname(store)).catch(() => [] as string[]);
     assert.deepEqual(after.sort(), before.sort(), "a pasted thread must leave nothing behind");
 });
+
+test("ingest-thread refuses a --date it cannot read, instead of ignoring it", async () => {
+    // It used to be dropped in silence: every candidate printed "(no time)" and
+    // the command exited 0, so the flag looked applied. Same failure class as a
+    // filter that does not filter.
+    const { code, err } = await runWithStdin(["ingest-thread", "--date", "2026-9-9"], THREAD_PASTE);
+    assert.equal(code, 2);
+    assert.match(err, /--date needs the form YYYY-MM-DD/);
+});
+
+test("ingest-thread refuses a --limit that is not a number, before printing anything", async () => {
+    // parseInt("abc") is NaN and slice(0, NaN) returns nothing, so a typo printed
+    // an empty list and exited 0 - which reads as "there is nothing here".
+    const { code, out, err } = await runWithStdin(["ingest-thread", "--limit", "abc"], THREAD_PASTE);
+    assert.equal(code, 2);
+    assert.match(err, /--limit needs a whole number/);
+    assert.equal(out, "", "flags are validated before any output");
+});
+
+test("decisions --markdown applies the publication guard", async () => {
+    // `--markdown` is a publication path and had no guard at all, while
+    // buildExport had two. `docs` is a never-published source, so a docs-only
+    // document must come out empty and say why.
+    const { code, out, err } = await run("node", [CLI, "decisions", "--docs-only", "--markdown", "--limit", "5"])
+        .then((r) => ({ code: 0, out: r.stdout, err: r.stderr }))
+        .catch((e: { code?: number; stdout?: string; stderr?: string }) => ({ code: e.code ?? 1, out: e.stdout ?? "", err: e.stderr ?? "" }));
+    assert.equal(code, 0);
+    assert.equal(/^- \*\*/m.test(out), false, "a denied source must not appear as an entry");
+    assert.match(err, /withheld from this document/);
+});

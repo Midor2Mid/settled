@@ -152,9 +152,9 @@ settled ingest-thread < thread.txt          # every candidate in the thread
 ```
 
 ```
-3 messages from Alice Nguyen, Bao Tran — 2 decision candidates
+3 messages from Alice Nguyen, Bao Tran - 2 decision candidates
 
-"how many attempts" — 1 of 2 candidates match
+"how many attempts" - 1 of 2 candidates match
 
 2026-09-09 09:08  ok'd  ok let's cap it at 3 attempts with a 30 second backoff
                     · Bao Tran, in the pasted thread

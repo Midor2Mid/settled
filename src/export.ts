@@ -49,7 +49,7 @@ export const NEVER_PUBLISH_SOURCES: ReadonlySet<string> = new Set(["jira", "docs
  * backstop: any candidate carrying something ticket-shaped is withheld, whatever
  * its source claims to be.
  */
-export const TICKET_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/;
+export const TICKET_KEY = /\b[A-Za-z][A-Za-z0-9]{1,9}\s*[-‐-―]\s*\d{1,8}\b/;
 
 /**
  * Prefixes that are ticket-shaped but are public identifiers, not tickets.
@@ -84,7 +84,24 @@ const TICKET_KEY_GLOBAL = new RegExp(TICKET_KEY.source, "g");
 export function forbiddenTicketKeys(text: string): readonly string[] {
     return [...text.matchAll(TICKET_KEY_GLOBAL)]
         .map((m) => m[0])
-        .filter((key) => !PUBLISHABLE_PREFIXES.has(key.slice(0, key.indexOf("-"))));
+        .filter((key) => !PUBLISHABLE_PREFIXES.has(prefixOf(key)));
+}
+
+/**
+ * The allowlist prefix of a ticket-shaped string, normalised.
+ *
+ * Widened 2026-09-11 along with the key shape, after an adversarial pass put
+ * five variants of a real client key on the page: `ACME-1234567` (seven digits
+ * beat `\d{1,6}`), `acme-3043` (lowercase), `ACME‑3043` (non-breaking hyphen),
+ * `ACME - 3043` (spaces around the dash) and a key split across a newline.
+ *
+ * Uppercasing here is what keeps the widening safe: `adr-0001` stays allowed
+ * while `acme-3043` stays denied. Making the pattern case-blind without making
+ * the allowlist case-blind would have turned `ADR` into the hole.
+ */
+function prefixOf(key: string): string {
+    const cut = key.search(/\s*[-‐-―]/);
+    return key.slice(0, cut === -1 ? key.length : cut).trim().toUpperCase();
 }
 
 export interface ExportResult {

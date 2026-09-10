@@ -6,6 +6,7 @@ import { listTranscriptFiles, readSession, type Session, type TurnRole } from ".
 import { findDecisions, queryTerms, scoreAgainstQuery, termWeights, type DecisionCandidate } from "./decisions.js";
 import { findGitDecisions } from "./git.js";
 import { findDocsDecisions } from "./docs.js";
+import { NEVER_PUBLISH_SOURCES, forbiddenTicketKeys } from "./export.js";
 import { parseChatThread, type ChatRoleMapping } from "./chat.js";
 import { checkHealth, type Status } from "./health.js";
 
@@ -64,8 +65,7 @@ ingest-thread options:
                     candidate the thread contains.
   --mapping <m>     all-human (default) or others-as-assistant. Chat has no
                     assistant, so all-human is almost always right; the other
-                    mapping scores 0 of 5 on the probe fixture and is kept only
-                    so that number stays on record.
+                    mapping is kept for completeness and rarely finds anything.
   --me <name>       Your display name, exactly as it appears in the paste.
                     Required by others-as-assistant, ignored by all-human.
   --date <date>     Anchor the clock times, e.g. 2026-09-09. Teams pastes carry
@@ -456,6 +456,23 @@ function beforeFilter(before: number | undefined): (c: DecisionCandidate) => boo
     };
 }
 
+/**
+ * `--limit`, validated. `Number.parseInt("abc", 10)` is NaN, and `slice(0, NaN)`
+ * returns nothing - so a typo printed an empty list and exited 0, which reads as
+ * "there is nothing here". A negative value silently dropped the last entries.
+ * Same failure class as a flag that does not filter.
+ */
+function requestedLimit(argv: readonly string[], fallback: number): { ok: true; limit: number } | { ok: false } {
+    const raw = flagValue(argv, "--limit");
+    if (raw === undefined) return { ok: true, limit: fallback };
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0) {
+        console.error(`Error: --limit needs a whole number of 0 or more (0 means all). Got "${raw}".`);
+        return { ok: false };
+    }
+    return { ok: true, limit: n };
+}
+
 function requestedKind(argv: readonly string[]): { ok: true; kind: string | undefined } | { ok: false } {
     const kind = flagValue(argv, "--kind");
     if (kind !== undefined && !(kind in KIND_LABEL)) {
@@ -481,7 +498,7 @@ function printMarkdown(candidates: readonly DecisionCandidate[], heading: string
     console.log(`# ${heading}`);
     console.log("");
     console.log(
-        `Extracted from archived Claude Code transcripts. Every entry is literal text from a session, with a citation - run \`settled show <id>\` to read the surrounding conversation.`,
+        `Extracted from archived Claude Code transcripts and git history. Every entry is literal text from its source, with a citation - run \`settled show <id>\` to read the surrounding conversation of a transcript entry.`,
     );
     console.log("");
     let lastDay = "";
@@ -594,7 +611,28 @@ async function cmdDecisions(argv: readonly string[]): Promise<number> {
     }
 
     if (markdown) {
-        printMarkdown(shown, `Decision log${project ? ` - ${project}` : ""}`);
+        // `--markdown` is a publication path, and until 2026-09-11 it was the one
+        // publication path with no guard on it at all. `buildExport` denies a
+        // forbidden source and scans for ticket keys; this printed raw
+        // candidates, so `decisions --docs-only --markdown` emitted a denied
+        // source under a heading reading "Decision log", together with the
+        // context, session title and project slug that `buildExport` never
+        // emits. `ingest-thread` was given a refusal for exactly this reason a
+        // week earlier while the older route stayed open.
+        //
+        // Same two layers as the artifact path, and the count is reported rather
+        // than the omission being silent - a document that quietly drops entries
+        // is its own kind of wrong.
+        const safe = shown.filter(
+            (c) => !NEVER_PUBLISH_SOURCES.has(c.source) && forbiddenTicketKeys(`${c.text} ${c.searchText}`).length === 0,
+        );
+        const withheld = shown.length - safe.length;
+        printMarkdown(safe, `Decision log${project ? ` - ${project}` : ""}`);
+        if (withheld > 0) {
+            console.error(
+                `note: ${withheld} candidate(s) withheld from this document - a never-published source, or text carrying a ticket key.`,
+            );
+        }
         return 0;
     }
 
@@ -660,26 +698,6 @@ async function main(): Promise<number> {
 }
 
 
-/**
- * Read a pasted chat thread on stdin and answer questions about it.
- *
- * **Nothing is stored.** That is a constraint, not an omission: `CONSTRAINTS.md`
- * #2 is "pull, not push - produced when someone asks a blocking question, never
- * accumulated for a hypothetical future reader", and a folder of saved threads
- * is the landfill that constraint exists to prevent. Paste in, answer out, the
- * process exits and the thread is gone.
- *
- * It also never publishes. Chat candidates are in `NEVER_PUBLISH_SOURCES`
- * because a pasted thread is the one source whose words were written by other
- * people, inside an employer's tenant, and whose whole value is who said them -
- * so `--markdown` is refused here rather than quietly emitting a document that
- * says "extracted from archived Claude Code transcripts".
- *
- * Why a paste and not the Graph API: reading Teams needs tenant-admin consent, a
- * Microsoft-reviewed request form and per-message billing (`CONSTRAINTS.md` #3).
- * A paste needs nobody, which is the only reason this can be put in front of a
- * colleague at all.
- */
 async function readStdin(): Promise<string> {
     if (process.stdin.isTTY) return "";
     const chunks: Buffer[] = [];
@@ -711,6 +729,26 @@ function printChatCandidate(c: DecisionCandidate, speaker: string | undefined, w
     console.log("");
 }
 
+/**
+ * Read a pasted chat thread on stdin and answer questions about it.
+ *
+ * **Nothing is stored.** That is a constraint, not an omission: `CONSTRAINTS.md`
+ * #2 is "pull, not push - produced when someone asks a blocking question, never
+ * accumulated for a hypothetical future reader", and a folder of saved threads
+ * is the landfill that constraint exists to prevent. Paste in, answer out, the
+ * process exits and the thread is gone.
+ *
+ * It also never publishes. Chat candidates are in `NEVER_PUBLISH_SOURCES`
+ * because a pasted thread is the one source whose words were written by other
+ * people, inside an employer's tenant, and whose whole value is who said them -
+ * so `--markdown` is refused here rather than quietly emitting a document that
+ * says "extracted from archived Claude Code transcripts".
+ *
+ * Why a paste and not the Graph API: reading Teams needs tenant-admin consent, a
+ * Microsoft-reviewed request form and per-message billing (`CONSTRAINTS.md` #3).
+ * A paste needs nobody, which is the only reason this can be put in front of a
+ * colleague at all.
+ */
 async function cmdIngestThread(argv: readonly string[]): Promise<number> {
     if (argv.includes("--markdown")) {
         console.error("Error: a pasted thread is never published. --markdown is not available here.");
@@ -726,6 +764,13 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
     const mapping = mappingRaw as ChatRoleMapping;
     const wanted = requestedKind(argv);
     if (!wanted.ok) return 2;
+    // Every flag is checked before stdin is read and before anything prints.
+    // Validating late meant a bad --limit produced a summary line and THEN an
+    // error, which reads as a partial result rather than a rejected command.
+    const question = flagValue(argv, "--ask");
+    const wantLimit = requestedLimit(argv, question === undefined ? 40 : 8);
+    if (!wantLimit.ok) return 2;
+    const limit = wantLimit.limit;
 
     const raw = await readStdin();
     if (raw.trim().length === 0) {
@@ -735,12 +780,21 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
         return 2;
     }
 
+    // An unreadable --date used to be dropped in silence: every candidate printed
+    // "(no time)" and the command exited 0, so the flag looked applied. `--before`
+    // already refuses one it cannot read; this now matches it.
+    const dateRaw = flagValue(argv, "--date");
+    if (dateRaw !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+        console.error(`Error: --date needs the form YYYY-MM-DD, e.g. --date 2026-09-11. Got "${dateRaw}".`);
+        return 2;
+    }
+
     let thread;
     try {
         thread = parseChatThread(raw, {
             mapping,
             me: flagValue(argv, "--me"),
-            date: flagValue(argv, "--date"),
+            date: dateRaw,
         });
     } catch (err) {
         // The parser's messages name what it expected and what arrived. A paste
@@ -750,7 +804,7 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
         return 2;
     }
 
-    const found = findDecisions(thread.session, { source: "chat", minePlainProse: true });
+    const found = findDecisions(thread.session, { source: "chat" });
     const all = wanted.kind ? found.filter((c) => c.kind === wanted.kind) : found;
 
     // Printed before any answer, so a mis-parse is obvious at a glance rather
@@ -758,12 +812,9 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
     console.log(`${thread.messages.length} messages from ${thread.speakers.join(", ")} - ${all.length} decision candidates`);
     console.log("");
 
-    const question = flagValue(argv, "--ask");
-    const limitRaw = flagValue(argv, "--limit");
     const withContext = argv.includes("--context");
 
     if (question === undefined) {
-        const limit = limitRaw === undefined ? 40 : Number.parseInt(limitRaw, 10);
         if (all.length === 0) {
             console.log("Nothing decision-shaped in this thread.");
             return 1;
@@ -789,7 +840,6 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
         console.log("That is an answer: the thread may not be where it was settled.");
         return 1;
     }
-    const limit = limitRaw === undefined ? 8 : Number.parseInt(limitRaw, 10);
     console.log(`"${question}" - ${ranked.length} of ${all.length} candidates match`);
     console.log("");
     for (const { c } of limit === 0 ? ranked : ranked.slice(0, limit))

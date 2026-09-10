@@ -125,7 +125,11 @@ export function parseChatMessages(raw: string): ChatMessage[] {
             continue;
         }
 
-        const oneLine = NAME_THEN_TIME.exec(line);
+        // `trimmed`, not `line`: NAME_THEN_TIME anchors on `$`, so a single
+        // trailing space after "Alice Nguyen<TAB>9:02 AM" made the header
+        // unrecognisable and threw the whole paste out as unreadable. Clipboard
+        // text routinely carries trailing spaces.
+        const oneLine = NAME_THEN_TIME.exec(trimmed);
         if (oneLine && looksLikeName(oneLine[1]!)) {
             pushMessage(out, speaker, time, body);
             speaker = oneLine[1]!.trim();

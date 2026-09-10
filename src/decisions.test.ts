@@ -469,10 +469,7 @@ test("the fixture really does isolate the register path", () => {
 });
 
 test("a chat source mines plain-register conclusions out of a long human turn", () => {
-    const found = findDecisions(session([turn("human", LONG_SPEECH)]), {
-        source: "chat",
-        minePlainProse: true,
-    });
+    const found = findDecisions(session([turn("human", LONG_SPEECH)]), { source: "chat" });
     assert.equal(found.length, 1);
     assert.equal(found[0]?.text, "We should move the cutover to Saturday morning.");
     assert.equal(found[0]?.kind, "recorded");
@@ -497,11 +494,86 @@ test("plain mining never displaces what the rules already found", () => {
     // matter how decisive it reads. That is the same gate the measurement above
     // says to keep, and it is worth seeing it bite in a test.
     const text = `Do not ship it on a Friday.\n${LONG_SPEECH}`;
-    const found = findDecisions(session([turn("human", text)]), { source: "chat", minePlainProse: true });
+    const found = findDecisions(session([turn("human", text)]), { source: "chat" });
     const kinds = found.map((c) => c.kind).sort();
     assert.deepEqual(kinds, ["constraint", "recorded"]);
     assert.ok(
         found.some((c) => c.text === "We should move the cutover to Saturday morning."),
         "the plain conclusion survives alongside the rule match",
     );
+});
+
+/**
+ * Fixes from the 2026-09-11 multi-agent review. Each case is a defect that was
+ * reproduced against the built binary before it was fixed.
+ */
+
+test("an anchored rule cites the turn's opening, not a later sentence that starts alike", () => {
+    // The rule fires because the TURN opens with "Yes,". Re-testing the same
+    // ^-anchored pattern per sentence re-anchors it, so "Right now the tests are
+    // red..." matched on the `right` alternative and stole the citation - the
+    // quote then contradicted the decision and the kind printed beside it.
+    // Must exceed the citation limit, or the turn is quoted whole and
+    // citedSegment - the thing under test - never runs at all.
+    const filler = "Some intervening detail that decides nothing and merely pads this turn past the citation limit. ".repeat(5);
+    const text = `Yes, ship the caching change as proposed.\n${filler} Right now the tests are red on main, so hold the merge.`;
+    const [c] = findDecisions(session([turn("human", text)]));
+    assert.equal(c?.kind, "approval");
+    assert.equal(c?.text, "Yes, ship the caching change as proposed.");
+});
+
+test("every candidate's searchText contains its own citation", () => {
+    // The invariant `searchText` is named for. It was false: searchText was the
+    // turn's first 400 characters while the citation could come from beyond
+    // them, so the tool displayed a decision and then reported it did not exist.
+    const long =
+        "The gateway keeps timing out and the logs do not separate the attempts, which is why nobody spotted it. ".repeat(4) +
+        "Never retry more than three times against the zebra endpoint.";
+    const all = [
+        ...findDecisions(session([turn("human", long)])),
+        ...findDecisions(session([turn("human", long)]), { source: "chat" }),
+        ...findDecisions(session([turn("assistant", `${"Analysis that concludes nothing. ".repeat(12)} My call: use the queue.`)])),
+    ];
+    assert.ok(all.length > 0, "fixtures must produce candidates");
+    for (const c of all) {
+        assert.ok(
+            c.searchText.includes(c.text.replace(/…$/, "")),
+            `citation outside its own haystack: ${c.text.slice(0, 60)}`,
+        );
+    }
+});
+
+test('"lets" the verb is not a decision', () => {
+    const long = `${"Background that decides nothing at all. ".repeat(12)}This lets the cache expire on its own, which is what ops asked for.`;
+    assert.deepEqual(findDecisions(session([turn("human", long)]), { source: "chat" }), []);
+});
+
+test("a hyphenated fine is neither an approval nor a rejection", () => {
+    // The approval rule was guarded with fine(?!-); the soft-rejection pattern
+    // added a day later reintroduced the same false positive at weight 6.
+    assert.deepEqual(kindsFor("Fine-grained locking is fast, but it is a lot of code for the first cut."), []);
+    assert.deepEqual(kindsFor("fine-grained locking is the way"), []);
+});
+
+test("one decision in one turn is logged once", () => {
+    // For a turn between SHORT_TURN_CHARS and the citation limit the rule path
+    // quotes the WHOLE turn, so an equality-based dedupe let the sentence inside
+    // it through again and the same decision appeared twice.
+    const text = `Use the gateway's own retry header rather than a fixed delay, because it already carries the backoff the provider wants. ${"Some supporting detail. ".repeat(4)}We should also log every attempt to the audit table.`;
+    assert.ok(text.length > 220 && text.length <= 400, "fixture must sit between the two thresholds");
+    const found = findDecisions(session([turn("human", text)]), { source: "chat" });
+    const texts = found.map((c) => c.text);
+    assert.equal(new Set(texts).size, texts.length, `duplicate citation: ${texts.join(" || ")}`);
+    assert.equal(texts.filter((t) => t.includes("log every attempt")).length, 1);
+});
+
+test("plain-register mining follows the source, and cannot be switched on for a transcript", () => {
+    // These were two independent knobs, and both inconsistent states were
+    // reachable: a chat that silently lost mining, and a transcript that gained
+    // the pasted-code-diff flood the measurement rejected.
+    // LONG_SPEECH is the fixture built earlier to sit past the 600-character
+    // head gate. A shorter one puts "We should" inside the head, where the
+    // preference rule legitimately matches it and the test proves nothing.
+    assert.deepEqual(findDecisions(session([turn("human", LONG_SPEECH)]), { source: "transcript" }), []);
+    assert.equal(findDecisions(session([turn("human", LONG_SPEECH)]), { source: "chat" }).length, 1);
 });

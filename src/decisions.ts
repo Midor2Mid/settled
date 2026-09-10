@@ -76,6 +76,23 @@ interface Rule {
      * supports.
      */
     readonly maxChars?: number;
+    /**
+     * The pattern only means anything at the START of a turn.
+     *
+     * Declared rather than inferred from `pattern.source`, because inference is
+     * wrong here: the rejection rule is built with `new RegExp` from nine joined
+     * alternatives, the first of which begins `^\s*(no|nope|nah)`, so its source
+     * starts with "^" while the rule as a whole is unanchored.
+     *
+     * `citedSegment` needs this. An anchored rule fires on the turn's opening, so
+     * the sentence it justifies is the FIRST one - re-testing the same pattern
+     * against every sentence re-anchors it, and any later sentence that happens
+     * to start with the keyword steals the citation. Observed before this flag
+     * existed: a turn opening "Yes, ship the caching change as proposed." was
+     * cited as `approval | Right now the tests are red on main, so hold the
+     * merge` - the citation contradicted the decision AND the kind beside it.
+     */
+    readonly anchored?: boolean;
 }
 
 /**
@@ -88,6 +105,7 @@ const RULES: readonly Rule[] = [
         kind: "directive",
         role: "human",
         weight: 5,
+        anchored: true,
         // Verb list widened after evaluation: "check the transcript formats" was
         // a real instruction that went undetected purely because `check` was
         // absent. Recall here is cheap — a false positive costs one skimmed line —
@@ -99,6 +117,7 @@ const RULES: readonly Rule[] = [
         kind: "approval",
         role: "human",
         weight: 4,
+        anchored: true,
         // `fine` and `fair enough` added 2026-09-08, from a gap `chat.probe.test.ts`
         // found by scoring a thread written before the extractor was pointed at it:
         // "fine, exponential from 5s" is a plain approval in workplace English and
@@ -161,7 +180,12 @@ const RULES: readonly Rule[] = [
                 // instead" would otherwise be filed as approval of the very thing
                 // it qualifies. Anchored, so only a leading concession counts - a
                 // "but" deep in a long turn is ordinary prose, not a rejection.
-                /^\s*(ok(ay)?|fine|sure|right|yes)\b.{0,40}\b(but|however|though)\b/,
+                // `fine(?!-)` for the same reason the approval rule carries it:
+                // \b sits happily before a hyphen, so the bare word matched
+                // "Fine-grained locking is fast, but it is a lot of code" and
+                // filed a technical opinion as a rejection at weight 6 - undoing
+                // the guard the approval rule was given one commit earlier.
+                /^\s*(ok(ay)?|fine(?!-)|sure|right|yes)\b.{0,40}\b(but|however|though)\b/,
                 /\b(instead of|rather than) (this|that|it)\b/,
             ]
                 .map((r) => r.source)
@@ -234,20 +258,6 @@ const RULES: readonly Rule[] = [
 ];
 
 /**
- * Conclusions stated inside assistant prose.
- *
- * The recall hole this closes: excluding long assistant turns fixed a noise
- * problem but threw out the conclusions along with the prose — "never Teams",
- * one of the most consequential decisions in the project, was invisible. The
- * error was using the *whole turn* as the candidate. A 4,000-word turn can
- * contain one sentence that is a decision, so the unit of extraction for
- * assistant text is the **sentence**, not the turn.
- *
- * Patterns are stricter than the human ones on purpose. A human's instruction is
- * a decision by virtue of having been given; an assistant's sentence is only a
- * decision when it explicitly concludes. Anything softer is proposal or analysis.
- */
-/**
  * Conclusions as a PERSON writes them, for sources whose turns are speech.
  *
  * `CONCLUSION_PATTERNS` below is not general-purpose, and the probe named why:
@@ -273,9 +283,17 @@ const RULES: readonly Rule[] = [
  *   turns up to 120,283 characters. The head gate is not a bug; it is what keeps
  *   pasted files out, and a long human turn here is a paste, not speech.
  *
+ *   How to re-derive that, because an audit on 2026-09-11 could not: take the
+ *   400 most recent `*.jsonl` under the archive's `projects/` by sorted path,
+ *   read each with `readSession`, and count human turns over 600 characters
+ *   whose first 600 characters do NOT match
+ *   `/\b(we should|let'?s|i'?d rather|i think we|i want|better to|instead of|rather than)\b/i`
+ *   while the remainder does. The numbers drift with the corpus; the ratio and
+ *   the twelve-of-twelve sample are what the argument rests on.
+ *
  * So the register gap is real, and real only where a long turn is genuinely
- * someone talking - which is `chat`. Enabled by `minePlainProse`, off for every
- * source that reads a transcript.
+ * someone talking - which is `chat`, and the extractor now derives that from
+ * `source` rather than trusting a caller to pass a matching flag.
  *
  * Weights sit below the self-announcing forms on purpose: an explicit "my call:"
  * should still outrank an inferred "we should".
@@ -286,10 +304,27 @@ const PLAIN_CONCLUSION_PATTERNS: readonly { readonly re: RegExp; readonly weight
     { re: /\bwe (should|ought to|will|need to)\b/i, weight: 4 },
     { re: /\bi'?d (rather|prefer|suggest|say)\b/i, weight: 4 },
     { re: /\b(go|going|stick|sticking) with\b/i, weight: 4 },
-    { re: /\blet'?s\b/i, weight: 3 },
+    // `let's` or `let us`, never the verb "lets". The apostrophe-optional form
+    // matched "This lets the cache expire on its own", turning every "X lets us
+    // Y" sentence in a long chat message into a recorded decision.
+    { re: /\b(let's|let us)\b/i, weight: 3 },
     { re: /\bno need to\b|\bnot worth\b/i, weight: 3 },
 ];
 
+/**
+ * Conclusions stated inside assistant prose.
+ *
+ * The recall hole this closes: excluding long assistant turns fixed a noise
+ * problem but threw out the conclusions along with the prose — "never Teams",
+ * one of the most consequential decisions in the project, was invisible. The
+ * error was using the *whole turn* as the candidate. A 4,000-word turn can
+ * contain one sentence that is a decision, so the unit of extraction for
+ * assistant text is the **sentence**, not the turn.
+ *
+ * Patterns are stricter than the human ones on purpose. A human's instruction is
+ * a decision by virtue of having been given; an assistant's sentence is only a
+ * decision when it explicitly concludes. Anything softer is proposal or analysis.
+ */
 const CONCLUSION_PATTERNS: readonly { readonly re: RegExp; readonly weight: number }[] = [
     { re: /\bmy call\b\s*[:—–-]/i, weight: 6 },
     { re: /\bmy (recommendation|pick|vote|answer)\b\s*[:—–-]/i, weight: 6 },
@@ -400,13 +435,46 @@ const CITATION_CHARS = 400;
  * behaviour is the bug.
  */
 function citedSegment(text: string, rule: Rule): string | null {
+    const segments = proseSegments(text);
+    const fits = (s: string): boolean => rule.maxChars === undefined || s.length <= rule.maxChars;
+
+    // An anchored rule fired on the turn's opening, so the opening is the only
+    // sentence it can honestly be said to justify. Taking the last match instead
+    // re-anchors the pattern per sentence and lets a later sentence that merely
+    // begins with the same word steal the citation - and the kind printed beside
+    // it then describes a sentence that never matched at turn level.
+    if (rule.anchored) {
+        const first = segments[0];
+        return first !== undefined && fits(first) && rule.pattern.test(first) ? first : null;
+    }
+
+    // Unanchored rules can fire anywhere, and a conclusion tends to come last -
+    // the reasoning the assistant path already records.
     let winner: string | null = null;
-    for (const segment of proseSegments(text)) {
-        if (rule.maxChars !== undefined && segment.length > rule.maxChars) continue;
+    for (const segment of segments) {
+        if (!fits(segment)) continue;
         if (!rule.pattern.test(segment)) continue;
         winner = segment;
     }
     return winner;
+}
+
+/**
+ * The text ranking searches for a rule-matched turn: its opening, plus the cited
+ * sentence when that sentence came from further in.
+ *
+ * Ranking read only the opening 400 characters until 2026-09-11, which kept it
+ * bit-identical across the citation change but broke the invariant `searchText`
+ * is named for. `text` may narrow; it may not fall OUTSIDE the haystack, or the
+ * tool shows a decision and then reports it does not exist.
+ *
+ * Bounded on purpose. Appending one sentence is a fixed, small cost; searching
+ * the whole turn would drag pasted diffs into the ranking surface, which is the
+ * flood the 600-character head gate exists to prevent.
+ */
+function searchSurface(turn: string, citation: string): string {
+    const head = collapse(turn, CITATION_CHARS);
+    return head.includes(citation) ? head : `${head} ${citation}`;
 }
 
 /**
@@ -472,19 +540,18 @@ export interface ExtractOptions {
      * publication deny written for it could never fire.
      */
     readonly source?: DecisionCandidate["source"];
-    /**
-     * Segment long HUMAN turns and mine them for plain-register conclusions.
-     *
-     * Only true for sources whose turns are speech - see
-     * PLAIN_CONCLUSION_PATTERNS for the measurement that keeps it off for
-     * transcripts, where a long human turn is a pasted file.
-     */
-    readonly minePlainProse?: boolean;
 }
 
 export function findDecisions(session: Session, options: ExtractOptions = {}): DecisionCandidate[] {
     const source = options.source ?? "transcript";
-    const minePlainProse = options.minePlainProse ?? false;
+    // Derived, never passed. As two independent knobs both inconsistent states
+    // were reachable: `{ source: "chat" }` silently lost plain-prose mining, and
+    // `{ source: "transcript", minePlainProse: true }` re-opened the pasted-diff
+    // flood that PLAIN_CONCLUSION_PATTERNS documents rejecting. The rule was
+    // already written down as a caller obligation - "only for sources whose
+    // turns are speech" - and an obligation a caller can forget is better
+    // expressed as a derivation.
+    const minePlainProse = source === "chat";
     const out: DecisionCandidate[] = [];
     const turns = session.turns;
 
@@ -545,7 +612,11 @@ export function findDecisions(session: Session, options: ExtractOptions = {}): D
         const pushPlain = (alreadyCited: string | null): void => {
             for (const conclusion of plain) {
                 const cited = collapse(conclusion.text, CITATION_CHARS);
-                if (cited === alreadyCited) continue;
+                // Containment, not equality. For a turn between SHORT_TURN_CHARS
+                // and the citation limit the rule path quotes the WHOLE turn, so
+                // an equality check let the sentence inside it through as a
+                // second candidate and the same decision was logged twice.
+                if (alreadyCited !== null && alreadyCited.includes(cited)) continue;
                 out.push({
                     source,
                     kind: "recorded",
@@ -602,9 +673,14 @@ export function findDecisions(session: Session, options: ExtractOptions = {}): D
             source,
             kind: best.kind,
             text: citation,
-            // Exactly what `text` was before the citation was narrowed, so
-            // ranking is bit-identical to its pre-fix behaviour.
-            searchText: collapse(text, CITATION_CHARS),
+            // The head, plus the cited sentence when the citation came from
+            // beyond it. Without that second half the invariant this field
+            // documents is false: a citation could sit outside its own haystack,
+            // and the tool displayed a decision it then denied existed - `won't
+            // Never retry more than three times against the zebra endpoint`
+            // followed by `Nothing in this thread decided "zebra endpoint"`,
+            // which is the misleading silence this product exists to remove.
+            searchText: searchSurface(text, citation),
             context: keepContext ? collapse(proposal!.text, 260) : null,
             score,
             timestamp: turn.timestamp,

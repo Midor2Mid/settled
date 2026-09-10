@@ -113,7 +113,7 @@ function candidates(mapping: ChatRoleMapping) {
     // Declares what it is reading. Two things follow from `source: "chat"`: the
     // candidates land in NEVER_PUBLISH_SOURCES, and long human turns get
     // plain-register prose mining, which transcripts must not have.
-    return findDecisions(session, { source: "chat", minePlainProse: true });
+    return findDecisions(session, { source: "chat" });
 }
 
 const cited = (mapping: ChatRoleMapping): string[] =>

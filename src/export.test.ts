@@ -237,3 +237,25 @@ test("a ticket key outside the citation still denies publication", () => {
     assert.equal(out.denied.length, 1);
     assert.ok(!JSON.stringify(out.entries).includes("never retry"), "the narrowed citation must not publish either");
 });
+
+test("ticket keys are denied in the shapes people actually write them", () => {
+    // Every row here reached the published page before 2026-09-11.
+    for (const text of [
+        "per ACME-1234567 we cap retries",       // 7 digits beat \d{1,6}
+        "per acme-3043 we cap retries",          // lowercase
+        "per ACME\u20113043 we cap retries",     // non-breaking hyphen
+        "per ACME - 3043 we cap retries",        // spaces around the dash
+        "per ACME-\n3043 we cap retries",        // split across a newline
+    ]) {
+        assert.ok(forbiddenTicketKeys(text).length > 0, `should be denied: ${JSON.stringify(text)}`);
+    }
+});
+
+test("widening the key shape did not widen the allowlist into a hole", () => {
+    // The allowlist has to be as case-blind as the pattern feeding it, or a
+    // lowercase real key slips through the prefix check.
+    assert.deepEqual(forbiddenTicketKeys("ADR-0001"), []);
+    assert.deepEqual(forbiddenTicketKeys("adr-0001"), []);
+    assert.deepEqual(forbiddenTicketKeys("CVE-2024-1234"), []);
+    assert.ok(forbiddenTicketKeys("ADR-0001 supersedes ACME-3043").length > 0);
+});
