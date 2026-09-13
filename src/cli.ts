@@ -7,6 +7,7 @@ import { findDecisions, queryTerms, scoreAgainstQuery, termWeights, type Decisio
 import { findGitDecisions } from "./git.js";
 import { findDocsDecisions } from "./docs.js";
 import { NEVER_PUBLISH_SOURCES, forbiddenTicketKeys } from "./export.js";
+import { beforeFilter, beforeTimestamp, collectDecisions, loadSessions, rankAgainst } from "./corpus.js";
 import { parseChatThread, type ChatRoleMapping } from "./chat.js";
 import { checkHealth, type Status } from "./health.js";
 
@@ -176,38 +177,6 @@ async function cmdArchive(argv: readonly string[]): Promise<number> {
     return 0;
 }
 
-/**
- * Sessions from the archive *and* the live Claude directory.
- *
- * Reading the archive alone is a correctness bug for a "was this decided?" tool:
- * the archive lags up to an hour behind the scheduled run, so a decision taken
- * twenty minutes ago is answered with "never settled" — the misleading silence
- * this product exists to remove. Live wins on ties, since a growing session file
- * is a superset of the copy taken earlier.
- */
-async function loadSessions(archiveDir: string, includeSidechains: boolean, liveDir?: string): Promise<Session[]> {
-    const roots = [archiveDir, liveDir ?? resolveSourceRoots().claudeDir];
-    const byKey = new Map<string, Session>();
-
-    for (const root of roots) {
-        for (const file of await listTranscriptFiles(root)) {
-            let s: Session;
-            try {
-                s = await readSession(file);
-            } catch {
-                continue; // one unreadable transcript must not abort the listing
-            }
-            if (!includeSidechains && s.isSidechain) continue;
-            // Sidechains share the parent's sessionId, so the filename must be
-            // part of the identity or they collapse into one another.
-            const key = `${s.id ?? "?"}|${path.basename(s.filePath)}`;
-            const existing = byKey.get(key);
-            if (!existing || s.turns.length >= existing.turns.length) byKey.set(key, s);
-        }
-    }
-
-    return [...byKey.values()].sort((a, b) => Date.parse(b.startedAt ?? "0") - Date.parse(a.startedAt ?? "0"));
-}
 
 async function cmdSessions(argv: readonly string[]): Promise<number> {
     const archiveDir = resolveArchiveDir(flagValue(argv, "--archive"));
@@ -362,44 +331,6 @@ const KIND_LABEL: Record<string, string> = {
     recorded: "said",
 };
 
-async function collectDecisions(
-    archiveDir: string,
-    project?: string,
-    sources: { transcripts: boolean; git: boolean; docs: boolean } = { transcripts: true, git: true, docs: true },
-): Promise<DecisionCandidate[]> {
-    const needle = project?.toLowerCase();
-    const all: DecisionCandidate[] = [];
-
-    if (sources.transcripts) {
-        // Sidechains excluded: subagent turns are instructions I wrote to an agent,
-        // not decisions taken with a human.
-        for (const s of await loadSessions(archiveDir, false)) {
-            if (needle && !s.projectSlug.toLowerCase().includes(needle)) continue;
-            all.push(...findDecisions(s));
-        }
-    }
-
-    if (sources.git) {
-        // Transcripts hold the deliberation; git holds what survived it, and is
-        // not deleted on a retention timer. "Was this decided" wants both.
-        for (const c of await findGitDecisions()) {
-            if (needle && !c.projectSlug.toLowerCase().includes(needle)) continue;
-            all.push(c);
-        }
-    }
-
-    if (sources.docs) {
-        // The docs hold what somebody sat down and wrote as settled — including
-        // this project's own dated decisions table, which the tool could not read
-        // until 2026-09-02. Never published; see NEVER_PUBLISH_SOURCES.
-        for (const c of await findDocsDecisions()) {
-            if (needle && !c.projectSlug.toLowerCase().includes(needle)) continue;
-            all.push(c);
-        }
-    }
-
-    return all;
-}
 
 /**
  * `--kind`, validated once for both commands whose help advertises it.
@@ -409,52 +340,7 @@ async function collectDecisions(
  * `ask --kind nonsense` was accepted in silence. Validation belongs next to the
  * flag, not inside one of its two callers.
  */
-/**
- * `--before <date>`: what was decided up to a point, excluding everything since.
- *
- * Added for measurement integrity before convenience. `ask` reads the live
- * Claude directory by design, so an eval that shells out to it while the session
- * under measurement is still being written is measuring itself — on 2026-09-02
- * two of eight eval cases were satisfied by this conversation's own transcript
- * quoting the query back. A time-scoped question is reproducible; an unscoped
- * one against a live corpus is not.
- *
- * It refuses a date it cannot read rather than passing everything, because a
- * filter that silently does not filter is this project's most-repeated bug.
- */
-function requestedBefore(argv: readonly string[]): { ok: true; before: number | undefined } | { ok: false } {
-    const raw = flagValue(argv, "--before");
-    if (raw === undefined) return { ok: true, before: undefined };
 
-    // A bare date means local midnight, because every line this filters is
-    // *printed* in local time. Date.parse treats "2026-09-02" as UTC, which at
-    // +07:00 left a seven-hour window where "before 2026-09-02" still returned
-    // 2026-09-02 entries — and that window is exactly where the session running
-    // the eval lived, so the eval went on measuring itself while apparently
-    // scoped away from itself.
-    const bareDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-    if (bareDate) {
-        const [, y, m, d] = bareDate;
-        return { ok: true, before: new Date(Number(y), Number(m) - 1, Number(d)).getTime() };
-    }
-
-    const at = Date.parse(raw);
-    if (Number.isNaN(at)) {
-        console.error(`Error: --before needs a date this can read, e.g. --before 2026-08-26. Got "${raw}".`);
-        return { ok: false };
-    }
-    return { ok: true, before: at };
-}
-
-/** Undated candidates are kept: a missing timestamp is not evidence of lateness. */
-function beforeFilter(before: number | undefined): (c: DecisionCandidate) => boolean {
-    if (before === undefined) return () => true;
-    return (c) => {
-        if (!c.timestamp) return true;
-        const at = Date.parse(c.timestamp);
-        return Number.isNaN(at) || at < before;
-    };
-}
 
 /**
  * `--limit`, validated. `Number.parseInt("abc", 10)` is NaN, and `slice(0, NaN)`
@@ -471,6 +357,22 @@ function requestedLimit(argv: readonly string[], fallback: number): { ok: true; 
         return { ok: false };
     }
     return { ok: true, limit: n };
+}
+
+/**
+ * `--before`, parsed. The date maths lives in corpus.ts so the evals share it
+ * rather than reimplementing the local-midnight rule and reopening the
+ * seven-hour hole it closes.
+ */
+function requestedBefore(argv: readonly string[]): { ok: true; before: number | undefined } | { ok: false } {
+    const raw = flagValue(argv, "--before");
+    if (raw === undefined) return { ok: true, before: undefined };
+    const at = beforeTimestamp(raw);
+    if (at === null) {
+        console.error(`Error: --before needs a date this can read, e.g. --before 2026-08-26. Got "${raw}".`);
+        return { ok: false };
+    }
+    return { ok: true, before: at };
 }
 
 function requestedKind(argv: readonly string[]): { ok: true; kind: string | undefined } | { ok: false } {
@@ -547,11 +449,7 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
     const all = wanted.kind ? collected.filter((c) => c.kind === wanted.kind) : collected;
     // How selective each word of the question is, measured over the candidates
     // actually being searched rather than assumed.
-    const weights = termWeights(all, terms);
-    const ranked = all
-        .map((c) => ({ c, s: scoreAgainstQuery(c, terms, weights) }))
-        .filter((x) => x.s > 0)
-        .sort((a, b) => b.s - a.s || Date.parse(b.c.timestamp ?? "0") - Date.parse(a.c.timestamp ?? "0"));
+    const ranked = rankAgainst(all, terms);
 
     if (ranked.length === 0) {
         console.log(`Nothing decided about "${query}" in ${all.length} candidates across the archive.`);
@@ -561,7 +459,7 @@ async function cmdAsk(argv: readonly string[]): Promise<number> {
 
     console.log(`"${query}" - ${ranked.length} of ${all.length} candidates match`);
     console.log("");
-    for (const { c } of limit === 0 ? ranked : ranked.slice(0, limit)) printCandidate(c, true);
+    for (const c of limit === 0 ? ranked : ranked.slice(0, limit)) printCandidate(c, true);
     if (limit !== 0 && ranked.length > limit) console.log(`…${ranked.length - limit} more. --limit 0 for all.`);
     return 0;
 }
@@ -829,11 +727,7 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
         console.error("Error: no searchable words in that question.");
         return 2;
     }
-    const weights = termWeights(all, terms);
-    const ranked = all
-        .map((c) => ({ c, s: scoreAgainstQuery(c, terms, weights) }))
-        .filter((x) => x.s > 0)
-        .sort((a, b) => b.s - a.s || Date.parse(b.c.timestamp ?? "0") - Date.parse(a.c.timestamp ?? "0"));
+    const ranked = rankAgainst(all, terms);
 
     if (ranked.length === 0) {
         console.log(`Nothing in this thread decided "${question}".`);
@@ -842,7 +736,7 @@ async function cmdIngestThread(argv: readonly string[]): Promise<number> {
     }
     console.log(`"${question}" - ${ranked.length} of ${all.length} candidates match`);
     console.log("");
-    for (const { c } of limit === 0 ? ranked : ranked.slice(0, limit))
+    for (const c of limit === 0 ? ranked : ranked.slice(0, limit))
         printChatCandidate(c, thread.messages[c.turnIndex]?.speaker, true);
     if (limit !== 0 && ranked.length > limit) console.log(`…${ranked.length - limit} more. --limit 0 for all.`);
     return 0;

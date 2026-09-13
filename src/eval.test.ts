@@ -6,6 +6,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveArchiveDir } from "./archive.js";
+import { beforeFilter, beforeTimestamp, collectDecisions, rankAgainst } from "./corpus.js";
+import { queryTerms, type DecisionCandidate } from "./decisions.js";
 
 const run = promisify(execFile);
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
@@ -82,6 +84,49 @@ async function corpusPresent(): Promise<boolean> {
     }
 }
 
+/**
+ * The corpus, read ONCE for the whole file.
+ *
+ * These three evals used to run 29 `node dist/cli.js ask` subprocesses, each
+ * re-reading and re-parsing 3.1 GB: about 19 minutes, and every one of them
+ * wanted the same candidate set. Collecting once and ranking in-process runs the
+ * same code over the same inputs - `collectDecisions` then `rankAgainst`, which
+ * is exactly what `cmdAsk` does - so the numbers below mean what they did
+ * before, and the refactor that made this possible was proven output-identical
+ * on four real queries first.
+ *
+ * What it deliberately stops covering: CLI argument parsing and the rendering in
+ * `printCandidate`. "finding nothing says so" still shells out, so one
+ * end-to-end path stays exercised.
+ *
+ * One subtlety worth keeping: the old code matched `expect` against the PRINTED
+ * line, which carried a timestamp and a kind label as well as the text. This
+ * matches against the text alone. No case depends on the difference - the
+ * recorded outcomes are unchanged - but a future `expect` that tries to match a
+ * label will silently never fire, so match text.
+ */
+let corpusOnce: Promise<readonly DecisionCandidate[]> | null = null;
+function askCorpus(): Promise<readonly DecisionCandidate[]> {
+    corpusOnce ??= (async () => {
+        const before = beforeTimestamp(AS_OF);
+        assert.notEqual(before, null, "AS_OF must be a date corpus.ts can read");
+        return (await collectDecisions(resolveArchiveDir())).filter(beforeFilter(before ?? undefined));
+    })();
+    return corpusOnce;
+}
+
+/**
+ * Where `expect` first matches within the top 3 - the same slice
+ * `ask --limit 3` prints. -1 means "not in the top 3", which is what a miss is.
+ */
+async function rankOf(query: string, expect: RegExp): Promise<number> {
+    const terms = queryTerms(query);
+    if (terms.length === 0) return -1;
+    return rankAgainst(await askCorpus(), terms)
+        .slice(0, 3)
+        .findIndex((c) => expect.test(c.text));
+}
+
 test("known-answer eval: every decision ranks first for its query", async (t) => {
     if (!(await corpusPresent())) {
         t.skip("no archive on this machine — run `settled archive` first");
@@ -91,16 +136,7 @@ test("known-answer eval: every decision ranks first for its query", async (t) =>
     const misses: string[] = [];
 
     for (const c of CASES) {
-        let stdout = "";
-        try {
-            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3", "--before", AS_OF], { maxBuffer: 16 * 1024 * 1024 }));
-        } catch (err) {
-            // `ask` exits non-zero when nothing matches, which is itself a miss.
-            stdout = (err as { stdout?: string }).stdout ?? "";
-        }
-
-        const lines = stdout.split("\n").filter((l) => DECISION_LINE.test(l));
-        const rank = lines.findIndex((l) => c.expect.test(l));
+        const rank = await rankOf(c.query, c.expect);
         if (rank !== 0) {
             misses.push(`"${c.query}" (${c.note}) — ${rank < 0 ? "not in top 3" : `ranked ${rank + 1}`}`);
         }
@@ -182,14 +218,7 @@ test("natural-phrasing eval: the recorded hit rate, misses included", async (t) 
     let found = 0;
 
     for (const c of NATURAL) {
-        let stdout = "";
-        try {
-            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3", "--before", AS_OF], { maxBuffer: 16 * 1024 * 1024 }));
-        } catch (err) {
-            stdout = (err as { stdout?: string }).stdout ?? "";
-        }
-        const lines = stdout.split("\n").filter((l) => DECISION_LINE.test(l));
-        const hit = lines.some((l) => c.expect.test(l));
+        const hit = (await rankOf(c.query, c.expect)) !== -1;
         if (hit) found++;
         if (hit !== c.found) {
             changed.push(`"${c.query}" is now ${hit ? "FOUND (better than recorded)" : "a MISS (regression)"} — recorded: ${c.note}`);
@@ -292,14 +321,7 @@ test("blind-holdout eval: written before it was run, recorded as it came out", a
     let found = 0;
 
     for (const c of HOLDOUT) {
-        let stdout = "";
-        try {
-            ({ stdout } = await run("node", [CLI, "ask", c.query, "--limit", "3", "--before", AS_OF], { maxBuffer: 16 * 1024 * 1024 }));
-        } catch (err) {
-            stdout = (err as { stdout?: string }).stdout ?? "";
-        }
-        const lines = stdout.split("\n").filter((l) => DECISION_LINE.test(l));
-        const hit = lines.some((l) => c.expect.test(l));
+        const hit = (await rankOf(c.query, c.expect)) !== -1;
         if (hit) found++;
         if (hit !== c.found) {
             changed.push(`"${c.query}" is now ${hit ? "FOUND (better than recorded)" : "a MISS (regression)"} — recorded: ${c.note}`);
