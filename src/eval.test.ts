@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { resolveArchiveDir } from "./archive.js";
 import { beforeFilter, beforeTimestamp, collectDecisions, rankAgainst } from "./corpus.js";
 import { queryTerms, type DecisionCandidate } from "./decisions.js";
+import { discoverRepos, resolveRepoRoot } from "./git.js";
 
 const run = promisify(execFile);
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
@@ -85,6 +86,33 @@ async function corpusPresent(): Promise<boolean> {
 }
 
 /**
+ * The repos whose git history the recorded outcomes were measured against.
+ *
+ * The corpus is three sources, and only one of them is the archive. Git and
+ * docs are read from the repos beside this checkout, so the same machine with
+ * the same archive scored the blind holdout 6/8 from the workspace and 4/8 from
+ * a clone in a temp folder (2026-10-13): "em dashes" is answered by a
+ * dev-cockpit commit and "astro" by a personal-site one, and neither repo sits
+ * beside a stray clone. The archive gate let that through as a regression.
+ *
+ * Listed, not inferred: a gate that compared against "whatever is there" could
+ * not fail. Point `SETTLED_REPO_ROOT` at the workspace to run from elsewhere.
+ */
+const WORKSPACE_REPOS = ["settled", "dev-cockpit", "personal-site"] as const;
+
+/** Why these evals cannot mean anything here, or null when they can. */
+async function evalSkipReason(): Promise<string | null> {
+    if (!(await corpusPresent())) return "no archive on this machine — run `settled archive` first";
+    const root = resolveRepoRoot();
+    const present = new Set((await discoverRepos(root)).map((r) => r.name));
+    const missing = WORKSPACE_REPOS.filter((name) => !present.has(name));
+    if (missing.length > 0) {
+        return `the workspace these evals were measured in is not at ${root} (missing ${missing.join(", ")}) — set SETTLED_REPO_ROOT`;
+    }
+    return null;
+}
+
+/**
  * The corpus, read ONCE for the whole file.
  *
  * These three evals used to run 29 `node dist/cli.js ask` subprocesses, each
@@ -128,8 +156,9 @@ async function rankOf(query: string, expect: RegExp): Promise<number> {
 }
 
 test("known-answer eval: every decision ranks first for its query", async (t) => {
-    if (!(await corpusPresent())) {
-        t.skip("no archive on this machine — run `settled archive` first");
+    const skip = await evalSkipReason();
+    if (skip) {
+        t.skip(skip);
         return;
     }
 
@@ -209,8 +238,9 @@ const NATURAL: readonly NaturalCase[] = [
 ];
 
 test("natural-phrasing eval: the recorded hit rate, misses included", async (t) => {
-    if (!(await corpusPresent())) {
-        t.skip("no archive on this machine — run `settled archive` first");
+    const skip = await evalSkipReason();
+    if (skip) {
+        t.skip(skip);
         return;
     }
 
@@ -312,8 +342,9 @@ const HOLDOUT: readonly HoldoutCase[] = [
 ];
 
 test("blind-holdout eval: written before it was run, recorded as it came out", async (t) => {
-    if (!(await corpusPresent())) {
-        t.skip("no archive on this machine — run `settled archive` first");
+    const skip = await evalSkipReason();
+    if (skip) {
+        t.skip(skip);
         return;
     }
 
