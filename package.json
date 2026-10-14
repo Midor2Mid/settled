@@ -3,6 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "Answers \"was this decided, and where?\" with a citation, from streams you already have permission to read.",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "settled": "./dist/cli.js"

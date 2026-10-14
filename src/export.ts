@@ -13,6 +13,8 @@ import type { DecisionCandidate } from "./decisions.js";
  */
 
 export interface PublishedEntry {
+    /** A fragment id, so one decision can be linked to. See `anchorsFor`. */
+    readonly id: string;
     readonly iso: string;
     readonly hour: string;
     readonly kind: string;
@@ -142,8 +144,34 @@ export function toHour(iso: string): string {
     return `${String(new Date(iso).getHours()).padStart(2, "0")}h`;
 }
 
+/**
+ * Fragment ids for sorted entries: `d-2026-09-02-04h-3` is the third entry in
+ * that local hour.
+ *
+ * Coarse on purpose. An id is rendered: it sits in the DOM and in every link
+ * someone shares, so it is bound by rule 3 exactly as `hour` is. A full
+ * timestamp would be the obvious unique key and would put minutes back on the
+ * page that promises not to show them.
+ *
+ * Not derived from the text, because the text is what extractor fixes change:
+ * citation narrowing rewrote 605 of them on 2026-09-07, and a link should survive
+ * its decision being cited better. The cost is the ordinal: a new candidate
+ * found inside an already-published hour shifts the ids after it in that hour.
+ */
+export function anchorsFor(isos: readonly string[]): string[] {
+    const seen = new Map<string, number>();
+    return isos.map((iso) => {
+        const d = new Date(iso);
+        const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const bucket = `d-${day}-${toHour(iso)}`;
+        const n = (seen.get(bucket) ?? 0) + 1;
+        seen.set(bucket, n);
+        return `${bucket}-${n}`;
+    });
+}
+
 export function buildExport(candidates: readonly DecisionCandidate[], corpusTotal: number): ExportResult {
-    const entries: PublishedEntry[] = [];
+    const entries: Omit<PublishedEntry, "id">[] = [];
     const withheld: { iso: string; hour: string }[] = [];
     const excluded: { text: string; why: string }[] = [];
     const denied: { reason: string; source: string }[] = [];
@@ -172,9 +200,11 @@ export function buildExport(candidates: readonly DecisionCandidate[], corpusTota
             denied.push({ reason: "text contains a ticket key", source: c.source });
             continue;
         }
-        const hit = EXCLUDE.find((e) => c.text.startsWith(e.startsWith));
+        // Both surfaces, for the same reason as the backstop above: an exclusion
+        // names a turn by its opening, and the citation may start mid-turn.
+        const hit = EXCLUDE.find((e) => c.text.startsWith(e.startsWith) || c.searchText.startsWith(e.startsWith));
         if (hit) {
-            excluded.push({ text: c.text.slice(0, 80), why: hit.why });
+            excluded.push({ text: c.searchText.slice(0, 80), why: hit.why });
             continue;
         }
         if (WITHHOLD_KINDS.has(c.kind)) {
@@ -194,11 +224,12 @@ export function buildExport(candidates: readonly DecisionCandidate[], corpusTota
 
     entries.sort((a, b) => Date.parse(a.iso) - Date.parse(b.iso));
     withheld.sort((a, b) => Date.parse(a.iso) - Date.parse(b.iso));
+    const ids = anchorsFor(entries.map((e) => e.iso));
 
     return {
         generatedAt: new Date().toISOString(),
         stats: { decisionsInLog: entries.length, withheld: withheld.length, corpusCandidates: corpusTotal, sources: 2 },
-        entries,
+        entries: entries.map((e, i) => ({ id: ids[i]!, ...e })),
         withheld,
         excluded,
         denied,

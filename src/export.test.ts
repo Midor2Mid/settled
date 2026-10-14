@@ -53,6 +53,25 @@ test("exclusions match on text, not timestamp, so they survive re-extraction", (
     assert.equal(b.excluded.length, 1, "a re-dated entry must still be excluded");
 });
 
+test("an exclusion still applies after the citation narrows past its opening", () => {
+    // Found re-exporting on 2026-10-14: since citations quote the operative
+    // sentence (2026-09-07), the design-skill turn is cited from its middle, so
+    // `text` no longer starts with the excluded opening and the false positive the
+    // page says was removed by hand was about to be published twice.
+    const out = buildExport(
+        [
+            candidate({
+                kind: "constraint",
+                text: "If the accent fights the ground, shift it toward analogous.",
+                searchText: `${EXCLUDE[0]!.startsWith} at a small studio. If the accent fights the ground, shift it toward analogous.`,
+            }),
+        ],
+        1,
+    );
+    assert.equal(out.entries.length, 0, "an excluded turn must stay excluded however it is cited");
+    assert.equal(out.excluded.length, 1);
+});
+
 test("only git entries carry a commit citation", () => {
     const out = buildExport(
         [candidate({ source: "git", sessionId: "abc1234" }), candidate({ source: "transcript" })],
@@ -73,6 +92,36 @@ test("entries are ordered oldest first", () => {
         100,
     );
     assert.equal(out.entries[0]?.text, "earlier");
+});
+
+test("every entry has a unique anchor, and same-hour entries are numbered in order", () => {
+    const out = buildExport(
+        [
+            candidate({ timestamp: "2026-08-24T15:38:11+07:00", text: "first" }),
+            candidate({ timestamp: "2026-08-24T15:38:11+07:00", text: "second" }),
+            candidate({ timestamp: "2026-08-24T15:59:00+07:00", text: "third" }),
+            candidate({ timestamp: "2026-08-24T16:01:00+07:00", text: "next hour" }),
+        ],
+        100,
+    );
+    const ids = out.entries.map((e) => e.id);
+    assert.equal(new Set(ids).size, ids.length, "two entries sharing an anchor makes one of them unlinkable");
+    assert.deepEqual(ids, ["d-2026-08-24-15h-1", "d-2026-08-24-15h-2", "d-2026-08-24-15h-3", "d-2026-08-24-16h-1"]);
+});
+
+test("an anchor survives its decision being cited differently", () => {
+    // Extractor fixes rewrite text (605 citations on 2026-09-07); a shared link
+    // must keep pointing at the same decision when that happens.
+    const a = buildExport([candidate({ timestamp: "2026-08-24T15:38:11+07:00", text: "the whole long turn" })], 1);
+    const b = buildExport([candidate({ timestamp: "2026-08-24T15:38:11+07:00", text: "the turn" })], 1);
+    assert.equal(a.entries[0]?.id, b.entries[0]?.id);
+});
+
+test("an anchor carries no minutes, because it is rendered", () => {
+    const out = buildExport([candidate({ timestamp: "2026-08-24T15:38:11+07:00" })], 1);
+    const id = out.entries[0]!.id;
+    assert.match(id, /^d-\d{4}-\d{2}-\d{2}-\d\dh-\d+$/);
+    assert.ok(!id.includes("38"), "minutes in a fragment id are minutes on the page");
 });
 
 test("the rendered hour carries no minutes", () => {
