@@ -58,7 +58,8 @@ export const TICKET_KEY = /\b[A-Za-z][A-Za-z0-9]{1,9}\s*[-‐-―]\s*\d{1,8}\b/;
  *
  * Measured, not guessed: of 20 candidates in the real corpus carrying a
  * ticket-shaped string, the matches were UTF-8, RFC-3161, CVE-2024, ADR-0001
- * through ADR-0003, NEW-2, and ACME-1/2/3/3043. Only the ACME ones are tickets.
+ * through ADR-0003, NEW-2, and four keys from a client Jira project.
+ * Only those four are tickets. (Tests use the made-up key ACME-3043.)
  *
  * ADR earns its place because an architecture decision record is the single most
  * decision-shaped artefact there is - withholding those is this tool refusing to
@@ -93,7 +94,7 @@ export function forbiddenTicketKeys(text: string): readonly string[] {
  * The allowlist prefix of a ticket-shaped string, normalised.
  *
  * Widened 2026-09-11 along with the key shape, after an adversarial pass put
- * five variants of a real client key on the page: `ACME-1234567` (seven digits
+ * five variants of a client-style ticket key on the page: `ACME-1234567` (seven digits
  * beat `\d{1,6}`), `acme-3043` (lowercase), `ACME‑3043` (non-breaking hyphen),
  * `ACME - 3043` (spaces around the dash) and a key split across a newline.
  *
